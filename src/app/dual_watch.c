@@ -754,6 +754,18 @@ static bool path_caller(const codeplug_channel_t *ch, char *who, size_t size, ui
     return true;
 }
 
+// A talk group's name: its group call contact's, else ""
+static void tg_name(uint32_t tg, char *out, size_t size)
+{
+    codeplug_contact_t contact;
+    int index = codeplug_contact_find(tg, CODEPLUG_CALL_GROUP, 0);
+
+    out[0] = '\0';
+    if ((index > 0) && codeplug_get_contact(index, &contact)) {
+        codeplug_text_name(contact.name, CODEPLUG_NAME_LENGTH, out, size);
+    }
+}
+
 static void draw_panel(int i, int tx)
 {
     const path_t *p = &paths[i];
@@ -913,6 +925,27 @@ static void draw_panel(int i, int tx)
                      ((p->talk_group >> 24) == TX_TARGET_PC_FLAG) ? "PC" : "TG", // a private call (## on DMR, #344)
                      (unsigned long)((p->talk_group & CODEPLUG_CONTACT_ID_MAX) ? (p->talk_group & CODEPLUG_CONTACT_ID_MAX)
                                                                                 : DMR_DEFAULT_TG));
+        } else if (ch->mode == CODEPLUG_MODE_P25) {
+            // as DMR: the CC / HOLD, the NAC, the TG (its name when a call is received, as the call panel)
+            char nac[12];
+            p25_call_t p25_call;
+            uint32_t tg = (p->talk_group & 0xFFFF);
+
+            if (receiving && frame_p25_call(&p25_call) && (p25_call.tgid != 0)) {
+                char name[LAST_HEARD_TEXT_SIZE];
+
+                tg_name(p25_call.tgid, name, sizeof(name));
+                if (name[0]) {
+                    snprintf(detail, sizeof(detail), "%s", name);
+                } else {
+                    snprintf(detail, sizeof(detail), "%s %lu", text(TEXT_TG), (unsigned long)p25_call.tgid);
+                }
+            } else {
+                codeplug_text_nac(p25_radio_shown_nac(codeplug_p25_nac(ch)), nac, sizeof(nac));
+                snprintf(detail, sizeof(detail), "%s%s  TG %lu",
+                         (p25_radio_held_group() != 0) ? "HOLD  " : (p25_radio_control_heard() ? "CC  " : ""), nac,
+                         (unsigned long)tg);
+            }
         } else {
             tone_text(ch, detail, sizeof(detail));
         }
@@ -921,10 +954,13 @@ static void draw_panel(int i, int tx)
         }
     }
 
-    // The S meter's bar: the signal while receiving; else unlit (its place kept: nothing moves)
-    s_meter_data_t meter = {.active = true, .open = receiving && frame_receiving()};
+    // The S meter's bar: the signal while receiving; a P25 trunk control channel on the current path shows it too
+    // (it hears the control data); else unlit (its place kept: nothing moves)
+    bool meter_open = (receiving || (p25() && codeplug_channel_p25_trunk(ch) && (i == current))) && frame_receiving();
 
-    s_meter_set_signal(&meter, receiving ? frame_signal_dbm() : -200);
+    s_meter_data_t meter = {.active = true, .open = meter_open};
+
+    s_meter_set_signal(&meter, meter_open ? frame_signal_dbm() : -200);
     s_meter_draw_bar(x, top + METER_Y, IN_RIGHT - x, METER_H, &meter);
 }
 
