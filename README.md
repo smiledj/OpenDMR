@@ -189,6 +189,9 @@ OpenDMR — бесплатный проект, сделанный в свобо�
 
 <a href="https://ko-fi.com/opendmr"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Поддержать OpenDMR на Ko-fi"></a>
 
+## Поддержать автора форка:
+Только российские пользователи: https://pay.cloudtips.ru/p/2374eb07
+
 ## Благодарности
 
 Автор OpenDM32 RA4FHE (Alexey) заявил на форуме, что код можно свободно распространять и изменять.
