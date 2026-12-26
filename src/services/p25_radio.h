@@ -89,11 +89,14 @@ uint16_t p25_radio_held_group(void);
 typedef struct {
     uint8_t rfss;
     uint8_t site;
-    uint32_t rx_frequency; // 10 Hz; 0: the downlink isn't known yet (no band plan entry)
+    uint16_t channel; // the 16-bit downlink channel as P25 sends it (4-bit identifier + 12-bit number)
 } p25_site_view_t;
 
 int p25_radio_sites_count(void);                      // how many (0 if Multisite Off)
 bool p25_radio_site_get(int index, p25_site_view_t *out); // false: no such index
+// The downlink frequency (10 Hz) of a site's 16-bit channel, from the current band plan; 0 while its IDEN_UP isn't
+// known. For the screens to show "No plan" until then, and for p25_radio_site_select() to follow.
+uint32_t p25_radio_site_frequency(uint16_t channel);
 // Retune to a neighbour site's downlink; false: no frequency for it, refused, or Multisite Off.
 // On success the radio stays on the new control channel and follows its grants.
 bool p25_radio_site_select(int index);
@@ -110,12 +113,6 @@ bool p25_radio_multisite_active(void); // true while multisite_enabled (the chan
 bool p25_radio_neighbour_site(void);   // true after a site_select() moved to a neighbour's CC (cleared on channel change)
 // The current control channel's frequency (10 Hz) while on a neighbour site (else 0): the real receive frequency.
 uint32_t p25_radio_current_cc_frequency(void);
-// Diagnostic counters for the P25 Sites screen: PDU data units received, of them the decodable RFSS/NET/ADJ_STS_BCAST blocks.
-void p25_radio_site_diag(uint32_t *pdus, uint32_t *blocks);
-// The last PDU's blocks for the diagnostic screen: up to 3 pairs (opcode, byte 0, byte 1, ok) — returns the count.
-int p25_radio_site_last_pdu(uint8_t opcodes[3], uint8_t bytes0[3], uint8_t bytes1[3], uint8_t ok[3]);
-// The last PDU's raw 12-byte blocks (0 = header, 1 = first data block) — returns how many were stored.
-int p25_radio_site_last_raw(uint8_t raw[3][12]);
 extern volatile uint32_t p25_tx_source; // 0 the mic, 1 test frames (p25_phy_tx_frame())
 extern volatile uint32_t p25_tx_stats[4]; // calls, LDUs, encoder frames, mic buffers
 
