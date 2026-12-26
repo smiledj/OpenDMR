@@ -142,7 +142,8 @@ typedef struct {
 #define CODEPLUG_P25_NAC_RX_ANY  0xF7E // receive: any NAC (0xF7F too, the repeater's)
 #define CODEPLUG_P25_NAC_MAX     0xFFF
 // A P25 trunked system's control channel (channel details, P25 trunking): trunk following takes its grants
-// (p25_radio.c), it never transmits. NXDN96 (channel details, Rate): an NXDN channel at 9600 bps (4800 symbols/s,
+// (p25_radio.c), it never transmits. Multisite (channel details, a P25 trunk channel): the neighbour sites are
+// followed, the RX NAC is any (F7E). NXDN96 (channel details, Rate): an NXDN channel at 9600 bps (4800 symbols/s,
 // 12.5 kHz); without it NXDN48. VW (channel details, Rate): a YSF channel that transmits Voice FR (VW, IMBE) instead of
 // DN (V/D mode 2); either is received. flag3 (byte 50), used by nothing else; the
 // CPS keeps it. A bit of its own, not the bandwidth's (flag4 0x02): the bandwidth row doesn't choose the rate, and a
