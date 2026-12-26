@@ -53,7 +53,6 @@
 #include "dual_watch.h"
 #include "ident_screen.h"
 #include "tetra_radio.h"
-#include "tetra_screen.h"
 #include "p25_sites.h"
 
 // Bits of settings.bitfield_options (the main firmware's BIT_x)
