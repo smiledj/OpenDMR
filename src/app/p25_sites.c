@@ -66,28 +66,16 @@ static void value(int index, char *buffer, size_t size)
     p25_site_view_t s;
 
     if (!p25_radio_site_get(index, &s)) {
-        // empty list: show diagnostics (multisite active? PDU received? blocks decoded?)
-        bool ms = p25_radio_multisite_active();
-        uint32_t pdus = 0, blocks = 0;
-        p25_radio_site_diag(&pdus, &blocks);
-        uint8_t raw[3][12];
-        int n = p25_radio_site_last_raw(raw);
-        // the last PDU's header block (12 bytes) as hex: opcode is in byte 7 bits 0..5 (AMBTC)
-        snprintf(buffer, size, "ms%c %u/%u hdr:", ms ? 'y' : 'n', (unsigned)pdus, (unsigned)blocks);
-        if (n > 0) {
-            int used = (int)strlen(buffer);
-            for (int b = 0; b < 12 && used < (int)size - 3; b++) {
-                used += snprintf(buffer + used, size - used, "%02X", raw[0][b]);
-            }
-        }
+        snprintf(buffer, size, "%s", text(TEXT_P25_SITES_EMPTY));
         return;
     }
-    if (s.rx_frequency == 0) {
+    uint32_t frequency = p25_radio_site_frequency(s.channel);
+    if (frequency == 0) {
         snprintf(buffer, size, "No plan");
     } else {
         snprintf(buffer, size, "%lu.%05lu",
-                 (unsigned long)(s.rx_frequency / 100000),
-                 (unsigned long)(s.rx_frequency % 100000));
+                 (unsigned long)(frequency / 100000),
+                 (unsigned long)(frequency % 100000));
     }
 }
 
