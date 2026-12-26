@@ -382,7 +382,8 @@ static void path_target(int i)
     if (paths[i].channel.mode == CODEPLUG_MODE_DMR) {
         dmr_set_tx_id(paths[i].talk_group);
     } else if (paths[i].channel.mode == CODEPLUG_MODE_P25) {
-        p25_radio_set_target(codeplug_p25_nac(&paths[i].channel), (uint16_t)paths[i].talk_group);
+        p25_radio_set_target(codeplug_channel_p25_rx_nac(&paths[i].channel), (uint16_t)paths[i].talk_group);
+        p25_radio_set_multisite(codeplug_channel_p25_multisite(&paths[i].channel));
     } else if (paths[i].channel.mode == CODEPLUG_MODE_NXDN) {
         uint32_t id = paths[i].talk_group & CODEPLUG_CONTACT_ID_MAX;
         bool fits = (id != 0) && (id <= 0xFFFF);

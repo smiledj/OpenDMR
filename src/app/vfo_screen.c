@@ -1830,6 +1830,11 @@ static void draw(void)
     const codeplug_channel_t *v = vfo();
     bool swapped = ((held & (UI_MODIFIER_SK1 | UI_MODIFIER_SK2)) == (UI_MODIFIER_SK1 | UI_MODIFIER_SK2));
     uint32_t rx = (swapped ? v->tx_freq : v->rx_freq);
+    // on a neighbour site (p25_radio_site_select()) the receive frequency is the new control channel's, not the VFO's
+    uint32_t cc_freq = p25_radio_current_cc_frequency();
+    if (cc_freq != 0) {
+        rx = cc_freq;
+    }
     uint32_t tx = (swapped ? v->rx_freq : v->tx_freq);
     unsigned step = vfo_screen_step_of(v);
     char buffer[40];
@@ -1928,8 +1933,18 @@ static void draw(void)
             codeplug_text_nac(p25_radio_shown_nac(codeplug_p25_nac(v)), nac, sizeof(nac));
             // "CC": trunk following, the control channel heard (p25_radio_control_heard()); "HOLD": a talk group held
             snprintf(code, sizeof(code), "%s%s",
-                     (p25_radio_held_group() != 0) ? "HOLD  " : (p25_radio_control_heard() ? "CC  " : ""), nac);
+                     (p25_radio_held_group() != 0) ? "HOLD " : (p25_radio_control_heard() ? "CC " : ""), nac);
             chip_row_add(&chips, ICONS_COUNT, code, THEME_COLOUR_TEXT_DIM, false);
+            // CS / NS: a separate block, the current or neighbour site (multisite following)
+            if (p25_radio_multisite_active()) {
+                p25_site_status_view_t st;
+                p25_radio_site_status(&st);
+                if (st.rfss != 0 || st.site != 0) {
+                    snprintf(code, sizeof(code), "%s %u.%u", p25_radio_neighbour_site() ? "NS" : "CS", st.rfss,
+                             st.site);
+                    chip_row_add(&chips, ICONS_COUNT, code, THEME_COLOUR_TEXT_DIM, false);
+                }
+            }
         }
     } else if ((v->mode == CODEPLUG_MODE_M17) || (v->mode == CODEPLUG_MODE_YSF) || (v->mode == CODEPLUG_MODE_DSTAR)) {
         // to ALL (m17_radio.h, ysf_radio.h, dstar_radio.h), the CAN or the DG-ID beside

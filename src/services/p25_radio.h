@@ -68,6 +68,9 @@ void p25_radio_transmit(bool on);
 // group transmitted to (tx_target.c; 0: none, 1 then); trunk following takes grants by the DMR filter (p25_radio.c
 // grant_wanted())
 void p25_radio_set_target(uint16_t nac, uint16_t tgid);
+// Called from the UI (tx_target_apply) when the channel's Multisite flag may have changed; without it the sites[]
+// list may stay empty even though Multisite is on in the channel details.
+void p25_radio_set_multisite(bool on);
 void p25_ev_log(uint16_t event, uint16_t arg); // the delay log (p25_radio.c), also for DMR to compare
 bool p25_radio_transmitting(void); // asked, or still sending
 // The NAC to show for a channel: its own, or set to any NAC (F7E, F7F) the one heard since the channel started (#454)
@@ -82,6 +85,37 @@ void p25_radio_drop_group(uint16_t tg);
 // the channel changes; the held talk group, 0 when none (or no trunk following)
 void p25_radio_hold(uint16_t tg);
 uint16_t p25_radio_held_group(void);
+// Multisite following (codeplug_channel_p25_multisite): the neighbour sites heard on the current control channel.
+typedef struct {
+    uint8_t rfss;
+    uint8_t site;
+    uint32_t rx_frequency; // 10 Hz; 0: the downlink isn't known yet (no band plan entry)
+} p25_site_view_t;
+
+int p25_radio_sites_count(void);                      // how many (0 if Multisite Off)
+bool p25_radio_site_get(int index, p25_site_view_t *out); // false: no such index
+// Retune to a neighbour site's downlink; false: no frequency for it, refused, or Multisite Off.
+// On success the radio stays on the new control channel and follows its grants.
+bool p25_radio_site_select(int index);
+// The current control channel's identity, as RFSS_STS_BCAST / NET_STS_BCAST gave it (0 while not heard). For the
+// diagnostic screen: shows that the status broadcasts are being decoded even when no neighbour site is listed yet.
+typedef struct {
+    uint8_t rfss;
+    uint8_t site;
+    uint16_t system_id;
+    uint32_t wacn;
+} p25_site_status_view_t;
+void p25_radio_site_status(p25_site_status_view_t *out);
+bool p25_radio_multisite_active(void); // true while multisite_enabled (the channel and the trunk following are on)
+bool p25_radio_neighbour_site(void);   // true after a site_select() moved to a neighbour's CC (cleared on channel change)
+// The current control channel's frequency (10 Hz) while on a neighbour site (else 0): the real receive frequency.
+uint32_t p25_radio_current_cc_frequency(void);
+// Diagnostic counters for the P25 Sites screen: PDU data units received, of them the decodable RFSS/NET/ADJ_STS_BCAST blocks.
+void p25_radio_site_diag(uint32_t *pdus, uint32_t *blocks);
+// The last PDU's blocks for the diagnostic screen: up to 3 pairs (opcode, byte 0, byte 1, ok) — returns the count.
+int p25_radio_site_last_pdu(uint8_t opcodes[3], uint8_t bytes0[3], uint8_t bytes1[3], uint8_t ok[3]);
+// The last PDU's raw 12-byte blocks (0 = header, 1 = first data block) — returns how many were stored.
+int p25_radio_site_last_raw(uint8_t raw[3][12]);
 extern volatile uint32_t p25_tx_source; // 0 the mic, 1 test frames (p25_phy_tx_frame())
 extern volatile uint32_t p25_tx_stats[4]; // calls, LDUs, encoder frames, mic buffers
 

@@ -199,7 +199,7 @@ static void fill_items(layout_item_t *items, const font_t *const **name_fonts, c
 static void fill_chips(chip_row_t *chips, const channel_panel_data_t *data)
 {
     chips->count = 0;
-    if ((data->line_icon >= ICONS_COUNT) && !data->line_right && !data->line_distance) {
+    if ((data->line_icon >= ICONS_COUNT) && !data->line_right && !data->line_distance && !data->line_site) {
         return;
     }
     if (data->line_text) {
@@ -216,6 +216,9 @@ static void fill_chips(chip_row_t *chips, const channel_panel_data_t *data)
 
         chip_row_add(chips, data->line_right_squelch ? (monitor ? ICONS_SOUND : ICONS_SQUELCH) : ICONS_COUNT,
                      data->line_right, monitor ? THEME_COLOUR_WARNING : THEME_COLOUR_TEXT_DIM, monitor);
+    }
+    if (data->line_site) {
+        chip_row_add(chips, ICONS_COUNT, data->line_site, THEME_COLOUR_TEXT_DIM, false);
     }
 }
 

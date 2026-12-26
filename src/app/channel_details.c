@@ -80,6 +80,7 @@ enum {
     ITEM_TOT,
     ITEM_RX_ONLY,
     ITEM_P25_TRUNK,
+    ITEM_P25_MULTISITE,
     ITEM_RATE,
     ITEM_ZONE_SKIP,
     ITEM_ALL_SKIP,
@@ -429,6 +430,14 @@ static void change(int item, int direction, bool fast, uint8_t modifiers)
         case ITEM_P25_TRUNK: // a P25 control channel (codeplug_channel_p25_trunk())
             if (is_p25()) {
                 set_bit(&edit->flag3, CODEPLUG_FLAG3_P25_TRUNK, on);
+                if (!on) { // trunking off: Multisite goes off with it (it has no meaning alone)
+                    set_bit(&edit->flag3, CODEPLUG_FLAG3_P25_MULTISITE, false);
+                }
+            }
+            break;
+        case ITEM_P25_MULTISITE: // a P25 trunk channel that follows neighbour sites (codeplug_channel_p25_multisite())
+            if (codeplug_channel_p25_trunk(edit)) {
+                set_bit(&edit->flag3, CODEPLUG_FLAG3_P25_MULTISITE, on);
             }
             break;
         case ITEM_RATE: // NXDN48 / NXDN96 (codeplug_channel_nxdn96()); YSF: DN / VW (codeplug_channel_ysf_vw())
@@ -503,7 +512,8 @@ static const char *on_off(bool on)
 // A bool of the channel: a switch (list_view.c)
 static bool item_is_bool(int item)
 {
-    return (item == ITEM_RX_ONLY) || (item == ITEM_P25_TRUNK) || (item == ITEM_ZONE_SKIP) || (item == ITEM_ALL_SKIP) ||
+    return (item == ITEM_RX_ONLY) || (item == ITEM_P25_TRUNK) || (item == ITEM_P25_MULTISITE) ||
+           (item == ITEM_ZONE_SKIP) || (item == ITEM_ALL_SKIP) ||
            (item == ITEM_VOX) || (item == ITEM_BEEP) || (item == ITEM_ECO) || (item == ITEM_FORCE_DMO);
 }
 
@@ -534,6 +544,7 @@ static void format_item(int item, char *label, size_t label_size, char *out, siz
         [ITEM_TOT] = TEXT_TOT,
         [ITEM_RX_ONLY] = TEXT_RX_ONLY,
         [ITEM_P25_TRUNK] = TEXT_P25_TRUNK_FOLLOW,
+        [ITEM_P25_MULTISITE] = TEXT_P25_MULTISITE,
         [ITEM_RATE] = TEXT_NXDN_RATE,
         [ITEM_ZONE_SKIP] = TEXT_ZONE_SKIP,
         [ITEM_ALL_SKIP] = TEXT_ALL_SKIP,
@@ -696,6 +707,10 @@ static void format_item(int item, char *label, size_t label_size, char *out, siz
             break;
         case ITEM_P25_TRUNK:
             snprintf(out, size, "%s", is_p25() ? on_off(codeplug_channel_p25_trunk(edit)) : na);
+            break;
+        case ITEM_P25_MULTISITE:
+            snprintf(out, size, "%s",
+                     codeplug_channel_p25_trunk(edit) ? on_off(codeplug_channel_p25_multisite(edit)) : na);
             break;
         case ITEM_RATE:
             snprintf(out, size, "%s",
@@ -915,8 +930,8 @@ static void leave(void)
 // The grid's items in their order; those the channel's mode has no use for (N/A) are left out
 static const uint8_t grid_items[] = {
     ITEM_POWER,     ITEM_MODE,     ITEM_SQUELCH,   ITEM_BANDWIDTH, ITEM_RX_CSS,    ITEM_TX_CSS,  ITEM_TIMESLOT,
-    ITEM_COLOUR_CODE, ITEM_CONTACT, ITEM_TG_LIST,  ITEM_RATE, ITEM_P25_TRUNK, ITEM_STEP,    ITEM_TOT,
-    ITEM_VOX,       ITEM_ZONE_SKIP, ITEM_ALL_SKIP, ITEM_RX_ONLY,   ITEM_APRS,
+    ITEM_COLOUR_CODE, ITEM_CONTACT, ITEM_TG_LIST,  ITEM_RATE, ITEM_P25_TRUNK, ITEM_P25_MULTISITE, ITEM_STEP,
+    ITEM_TOT, ITEM_VOX, ITEM_ZONE_SKIP, ITEM_ALL_SKIP, ITEM_RX_ONLY, ITEM_APRS,
 };
 
 int channel_details_grid_items(uint8_t *items, int max)

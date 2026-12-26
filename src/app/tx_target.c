@@ -176,7 +176,8 @@ void tx_target_apply(codeplug_channel_t *channel, tx_target_t *target)
             target->timeslot = 1;
             snprintf(target->name, sizeof(target->name), "%s 1", text(TEXT_TG));
         }
-        p25_radio_set_target(codeplug_p25_nac(channel), (uint16_t)target->id);
+        p25_radio_set_target(codeplug_channel_p25_rx_nac(channel), (uint16_t)target->id);
+        p25_radio_set_multisite(codeplug_channel_p25_multisite(channel));
         return;
     }
     if (channel->mode == CODEPLUG_MODE_NXDN) {

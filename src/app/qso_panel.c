@@ -101,6 +101,13 @@ static void draw_frequencies(int32_t card_bottom)
     for (int tx = 0; tx < 2; tx++) {
         uint32_t frequency = tx ? channel.tx_freq : channel.rx_freq;
 
+        // P25 multisite: on a neighbour site the receive frequency is that site's CC, not the channel's
+        if (!tx) {
+            uint32_t cc_freq = p25_radio_current_cc_frequency();
+            if (cc_freq != 0) {
+                frequency = cc_freq;
+            }
+        }
         if (tx && codeplug_channel_rx_only(&channel)) {
             snprintf(shown, sizeof(shown), "--");
         } else {

@@ -99,6 +99,33 @@ static p25_band_plan band_plan OVERLAY_BSS;
 static uint8_t tap_dibits[144];
 static int tap_n;
 
+/* Multisite following (codeplug_channel_p25_multisite()): the sites heard on the current control channel, in RAM
+   only. Cleared when the channel changes (p25_radio_start()); kept across the CC <-> VC retunes (a grant, a call
+   end) so the list can be opened again. The neighbour site's downlink frequency is worked out from the band plan
+   (site_resolve_frequencies()) once its channel identifier and IDEN_UP are known. */
+#define P25_SITES_MAX 16
+typedef struct {
+    uint8_t rfss;
+    uint8_t site;
+    uint8_t channel_id;
+    uint16_t channel_number;
+    uint32_t rx_frequency; // 10 Hz units; 0: not resolved yet
+} p25_site_t;
+static p25_site_t sites[P25_SITES_MAX]; // not in the overlay: the receiver's BSS is shared with the codecs
+static int sites_count;
+static bool multisite_enabled;
+static uint8_t current_rfss, current_site;
+static uint16_t current_syid;
+static uint32_t current_wacn;
+static bool on_neighbour_site; // p25_radio_site_select() moved to a neighbour's CC (not the channel's own frequency)
+static volatile uint32_t pdu_units;    // PDU data units received (diagnostic)
+static volatile uint32_t site_blocks;  // RFSS/NET/ADJ_STS_BCAST blocks decoded (diagnostic)
+static volatile int last_pdu_n;        // blocks in the last PDU (0 .. P25_SITES_MAX)
+static volatile uint8_t last_pdu_op[P25_SITES_MAX];     // their opcodes (byte 0 & 0x3F)
+static volatile uint8_t last_pdu_bytes[P25_SITES_MAX][2]; // their bytes 0 (LB/P) and 1 (MFID)
+static volatile uint8_t last_pdu_ok[P25_SITES_MAX];     // their CRC ok
+static volatile uint8_t last_pdu_raw[3][12];            // the last PDU's full blocks (diagnostic)
+
 static p25_call_t call;
 static uint32_t control_frequency;
 static volatile bool retune_reset;
@@ -300,6 +327,14 @@ void p25_radio_set_target(uint16_t nac, uint16_t tgid)
     tx_tgid = (tgid != 0) ? tgid : 1;
 }
 
+// true: the current channel is a multisite trunk channel (codeplug_channel_p25_multisite); kept across retunes so
+// the sites[] list survives CC <-> VC hops; true only while the channel's receiver is running. Called from the UI
+// task at every tx_target_apply() / path_target() when the channel's Multisite flag may have changed.
+void p25_radio_set_multisite(bool on)
+{
+    multisite_enabled = on && trunk_follow_enabled;
+}
+
 // The group calls of the channel's RX group list (16 bits), read from the flash here (the radio task, at the start)
 // and not by follow_grant() (the receive task)
 static void load_rx_group(void)
@@ -426,6 +461,59 @@ static bool follow_grant(const p25_group_grant *grant)
     return true;
 }
 
+/* ---- multisite sites (RAM only, codeplug_channel_p25_multisite()) ---- */
+
+static void sites_reset(void)
+{
+    memset(sites, 0, sizeof(sites));
+    sites_count = 0;
+    current_rfss = 0;
+    current_site = 0;
+    current_syid = 0;
+    current_wacn = 0;
+}
+
+// The downlink frequency (10 Hz) of a site's channel identifier; 0 while its band plan entry isn't known.
+static uint32_t site_frequency(uint8_t channel_id, uint16_t channel_number)
+{
+    uint64_t hz;
+    if (!p25_band_plan_frequency(&band_plan, channel_id, channel_number, &hz) || (hz / 10 > UINT32_MAX)) {
+        return 0;
+    }
+    return (uint32_t)(hz / 10);
+}
+
+// Add or update an adjacent site heard on the current control channel; the same RFSS/Site is updated, not duplicated.
+static void site_add(uint8_t rfss, uint8_t site, uint8_t channel_id, uint16_t channel_number)
+{
+    for (int i = 0; i < sites_count; i++) {
+        if ((sites[i].rfss == rfss) && (sites[i].site == site)) {
+            sites[i].channel_id = channel_id;
+            sites[i].channel_number = channel_number;
+            sites[i].rx_frequency = site_frequency(channel_id, channel_number);
+            return;
+        }
+    }
+    if (sites_count < P25_SITES_MAX) {
+        p25_site_t *s = &sites[sites_count++];
+        s->rfss = rfss;
+        s->site = site;
+        s->channel_id = channel_id;
+        s->channel_number = channel_number;
+        s->rx_frequency = site_frequency(channel_id, channel_number);
+    }
+}
+
+// Re-resolve any site frequency still unknown, after a band plan entry came in.
+static void sites_resolve_frequencies(void)
+{
+    for (int i = 0; i < sites_count; i++) {
+        if (sites[i].rx_frequency == 0) {
+            sites[i].rx_frequency = site_frequency(sites[i].channel_id, sites[i].channel_number);
+        }
+    }
+}
+
 static void tsdu(const p25_frame *frame)
 {
     // While following a call the control channel isn't heard: its grants after it
@@ -436,6 +524,41 @@ static void tsdu(const p25_frame *frame)
     tsdu_heard = true;
     for (int i = 0; i < frame->ntsbk; i++) {
         p25_band_plan_update(&band_plan, &frame->tsbk[i]);
+    }
+    if (multisite_enabled) {
+        p25_site_status_t site_status;
+        for (int i = 0; i < frame->ntsbk; i++) {
+            int opcode;
+            if (frame->duid == P25_DUID_PDU && i + 1 < frame->ntsbk) {
+                // AMBTC: the header (block i) carries the opcode and some site fields; data block 0 is block i+1
+                opcode = p25_ambtc_site(frame->tsbk[i].bytes, frame->tsbk[i + 1].bytes, &site_status);
+                i++; // the data block was consumed with the header
+            } else {
+                opcode = p25_site_status(&frame->tsbk[i], &site_status);
+            }
+            switch (opcode) {
+            case 0x3A: // RFSS_STS_BCAST: the current site and its control channel
+                site_blocks++;
+                current_syid = site_status.system_id;
+                current_rfss = site_status.rfss;
+                current_site = site_status.site;
+                // the site we are on is listed too, so it is visible (and can be returned to)
+                site_add(site_status.rfss, site_status.site, site_status.channel_id, site_status.channel_number);
+                break;
+            case 0x3B: // NET_STS_BCAST: the system id
+                site_blocks++;
+                current_wacn = site_status.wacn;
+                current_syid = site_status.system_id;
+                break;
+            case 0x3C: // ADJ_STS_BCAST: a neighbour site and its downlink channel
+                site_blocks++;
+                site_add(site_status.rfss, site_status.site, site_status.channel_id, site_status.channel_number);
+                break;
+            default:
+                break;
+            }
+        }
+        sites_resolve_frequencies();
     }
     p25_group_grant grants[2];
     for (int i = 0; i < frame->ntsbk; i++) {
@@ -517,6 +640,21 @@ static void unit(int duid)
         }
         break;
     case P25_DUID_TSDU:
+    case P25_DUID_PDU: // trunking signalling (RFSS/NET/ADJ_STS_BCAST) also comes as PDU data blocks
+        if (duid == P25_DUID_PDU) {
+            pdu_units++;
+            // keep the last PDU's blocks for the diagnostic screen
+            last_pdu_n = f->ntsbk;
+            for (int i = 0; i < f->ntsbk && i < 3; i++) {
+                last_pdu_op[i] = f->tsbk[i].opcode;
+                last_pdu_bytes[i][0] = f->tsbk[i].bytes[0];
+                last_pdu_bytes[i][1] = f->tsbk[i].bytes[1];
+                last_pdu_ok[i] = (uint8_t)f->tsbk[i].ok;
+                for (int b = 0; b < 12 && b < (int)sizeof(f->tsbk[i].bytes); b++) {
+                    last_pdu_raw[i][b] = f->tsbk[i].bytes[b];
+                }
+            }
+        }
         tsdu(f);
         break;
     default:
@@ -816,6 +954,9 @@ void p25_radio_start(void)
     if (trunk_follow_enabled) {
         load_rx_group();
     }
+    sites_reset(); // another control channel: its sites start over
+    on_neighbour_site = false; // back on the channel's own frequency
+    // multisite_enabled is set / cleared by p25_radio_set_multisite() when the UI sets the target (tx_target_apply)
     following_call = false;
     hanging = false;
     drop_group = 0;
@@ -852,6 +993,120 @@ void p25_radio_hold(uint16_t tg)
 uint16_t p25_radio_held_group(void)
 {
     return trunk_follow_enabled ? hold_group : 0;
+}
+
+int p25_radio_sites_count(void)
+{
+    return multisite_enabled ? sites_count : 0;
+}
+
+bool p25_radio_site_get(int index, p25_site_view_t *out)
+{
+    if (!multisite_enabled || (index < 0) || (index >= sites_count) || (out == NULL)) {
+        return false;
+    }
+    out->rfss = sites[index].rfss;
+    out->site = sites[index].site;
+    out->rx_frequency = sites[index].rx_frequency;
+    return true;
+}
+
+bool p25_radio_site_select(int index)
+{
+    if (!multisite_enabled || (index < 0) || (index >= sites_count) || (sites[index].rx_frequency == 0)) {
+        return false;
+    }
+    if (following_call && call.active) {
+        call_end(false);
+    }
+    uint32_t frequency = sites[index].rx_frequency;
+    if (!codeplug_frequency_is_valid(frequency) || !radio_p25_follow_frequency(frequency)) {
+        return false;
+    }
+    // the new site's CC from now on (call_end() / hanging returns here)
+    control_frequency = frequency;
+    heard_nac = 0; // the old site's NAC no longer shown
+    on_neighbour_site = true; // on a neighbour's CC, not the channel's own frequency
+    return true;
+}
+
+void p25_radio_site_status(p25_site_status_view_t *out)
+{
+    if (out != NULL) {
+        out->rfss = current_rfss;
+        out->site = current_site;
+        out->system_id = current_syid;
+        out->wacn = current_wacn;
+    }
+}
+
+bool p25_radio_multisite_active(void)
+{
+    return multisite_enabled;
+}
+
+// true after p25_radio_site_select() moved the radio to a neighbour site's CC (not the channel's own frequency);
+// cleared on p25_radio_start() when the channel changes back to its own frequency.
+bool p25_radio_neighbour_site(void)
+{
+    return multisite_enabled && on_neighbour_site;
+}
+
+// The current control channel's frequency (10 Hz), as the channel's own frequency or a neighbour site's downlink
+// after p25_radio_site_select(); 0 while not trunk following. For the screens to show the real receive frequency.
+uint32_t p25_radio_current_cc_frequency(void)
+{
+    return on_neighbour_site ? control_frequency : 0;
+}
+
+// The diagnostic counters for the P25 Sites screen: PDU data units received and RFSS/NET/ADJ_STS_BCAST blocks decoded.
+void p25_radio_site_diag(uint32_t *pdus, uint32_t *blocks)
+{
+    if (pdus != NULL) {
+        *pdus = pdu_units;
+    }
+    if (blocks != NULL) {
+        *blocks = site_blocks;
+    }
+}
+
+// The last PDU's blocks for the diagnostic screen; returns how many were stored (0 .. 3).
+int p25_radio_site_last_pdu(uint8_t opcodes[3], uint8_t bytes0[3], uint8_t bytes1[3], uint8_t ok[3])
+{
+    int n = last_pdu_n;
+    if (n > 3) {
+        n = 3;
+    }
+    for (int i = 0; i < n; i++) {
+        if (opcodes != NULL) {
+            opcodes[i] = last_pdu_op[i];
+        }
+        if (bytes0 != NULL) {
+            bytes0[i] = last_pdu_bytes[i][0];
+        }
+        if (bytes1 != NULL) {
+            bytes1[i] = last_pdu_bytes[i][1];
+        }
+        if (ok != NULL) {
+            ok[i] = last_pdu_ok[i];
+        }
+    }
+    return n;
+}
+
+// The last PDU's raw 12-byte blocks (0 = header, 1 = first data block); returns how many were stored.
+int p25_radio_site_last_raw(uint8_t raw[3][12])
+{
+    int n = last_pdu_n;
+    if (n > 3) {
+        n = 3;
+    }
+    for (int i = 0; i < n; i++) {
+        for (int b = 0; b < 12; b++) {
+            raw[i][b] = last_pdu_raw[i][b];
+        }
+    }
+    return n;
 }
 
 void p25_radio_stop(void)
