@@ -32,6 +32,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "codeplug.h"
+
 // The P25 Phase 1 receiver (docs/p25.md): the HR_C7000's physical layer receive (p25_phy.c) into p25-core's receiver
 // and IMBE decoder (the p25/ submodule; the decoder in the overlay RAM), the voice to the speaker. Started by radio.c
 // on a P25 channel, once the RF and the modem are set up as for DMR.
@@ -68,8 +70,7 @@ void p25_radio_transmit(bool on);
 // group transmitted to (tx_target.c; 0: none, 1 then); trunk following takes grants by the DMR filter (p25_radio.c
 // grant_wanted())
 void p25_radio_set_target(uint16_t nac, uint16_t tgid);
-// Called from the UI (tx_target_apply) when the channel's Multisite flag may have changed; without it the sites[]
-// list may stay empty even though Multisite is on in the channel details.
+// With it: the channel's Multisite (codeplug_channel_p25_multisite()), its control channel's sites listed
 void p25_radio_set_multisite(bool on);
 void p25_ev_log(uint16_t event, uint16_t arg); // the delay log (p25_radio.c), also for DMR to compare
 bool p25_radio_transmitting(void); // asked, or still sending
@@ -97,22 +98,13 @@ bool p25_radio_site_get(int index, p25_site_view_t *out); // false: no such inde
 // The downlink frequency (10 Hz) of a site's 16-bit channel, from the current band plan; 0 while its IDEN_UP isn't
 // known. For the screens to show "No plan" until then, and for p25_radio_site_select() to follow.
 uint32_t p25_radio_site_frequency(uint16_t channel);
-// Retune to a neighbour site's downlink; false: no frequency for it, refused, or Multisite Off.
-// On success the radio stays on the new control channel and follows its grants.
+// To a site's control channel (a call being followed ended), until the channel is set up again; false: no frequency
+// for it yet, or Multisite off
 bool p25_radio_site_select(int index);
-// The current control channel's identity, as RFSS_STS_BCAST / NET_STS_BCAST gave it (0 while not heard). For the
-// diagnostic screen: shows that the status broadcasts are being decoded even when no neighbour site is listed yet.
-typedef struct {
-    uint8_t rfss;
-    uint8_t site;
-    uint16_t system_id;
-    uint32_t wacn;
-} p25_site_status_view_t;
-void p25_radio_site_status(p25_site_status_view_t *out);
-bool p25_radio_multisite_active(void); // true while multisite_enabled (the channel and the trunk following are on)
-bool p25_radio_neighbour_site(void);   // true after a site_select() moved to a neighbour's CC (cleared on channel change)
-// The current control channel's frequency (10 Hz) while on a neighbour site (else 0): the real receive frequency.
-uint32_t p25_radio_current_cc_frequency(void);
+bool p25_radio_site_current(uint8_t *rfss, uint8_t *site); // the site tuned to; false: not heard yet, or Multisite off
+bool p25_radio_neighbour_site(void); // on a site picked, not on the channel's own frequency
+// The receive frequency to show for a channel: its own, or the site's picked on it
+uint32_t p25_radio_shown_frequency(const codeplug_channel_t *channel);
 extern volatile uint32_t p25_tx_source; // 0 the mic, 1 test frames (p25_phy_tx_frame())
 extern volatile uint32_t p25_tx_stats[4]; // calls, LDUs, encoder frames, mic buffers
 

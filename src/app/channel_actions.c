@@ -102,7 +102,8 @@ static const uint8_t channel_items[] = {A_DUAL_WATCH,    A_TETRA_VOICE,   A_FILT
                                         A_DETAILS};
 static const uint8_t vfo_items[] = {A_DUAL_WATCH, A_TETRA_VOICE, A_FILTER,    A_DMR_FILTER, A_CC_SCAN,    A_TS_FILTER,
                                     A_LOCKOUT,    A_VFO_AB,      A_TONE_SCAN, A_SCAN_LOW,   A_SCAN_HIGH,  A_SWAP,
-                                    A_RX_TO_TX,   A_TX_TO_RX,    A_IDENTIFY,  A_VFO_TO_NEW, A_DETAILS};
+                                    A_RX_TO_TX,   A_TX_TO_RX,    A_IDENTIFY,  A_VFO_TO_NEW, A_P25_SITES,
+                                    A_DETAILS};
 
 static const char *const dmr_filter_names[DMR_FILTERS] = {NULL, "TG", "Ct", "TGL"};
 static const char *const tone_scan_names[TONE_SCAN_TYPES] = {NULL, "CTCSS", "DCS", "iDCS"};
@@ -162,6 +163,9 @@ static bool talkaround_possible(void)
 
 static bool multisite_possible(void)
 {
+    if (ref() < 0) {
+        return codeplug_channel_p25_multisite(vfo_screen_vfo(vfo_screen_current()));
+    }
     return load_channel() && codeplug_channel_p25_multisite(&channel);
 }
 
@@ -357,9 +361,6 @@ bool channel_actions_run(int item, bool confirmed)
         case A_DETAILS:
             ui_push(&channel_details_screen, NULL);
             return true;
-        case A_P25_SITES:
-            ui_push(&pick_list_screen, (void *)&p25_sites_list);
-            return true;
         case A_TONE_SCAN:
             if (!tone_scan_possible()) {
                 return true;
@@ -381,6 +382,9 @@ bool channel_actions_run(int item, bool confirmed)
             break;
         case A_VFO_TO_NEW:
             vfo_to_new_channel();
+            break;
+        case A_P25_SITES:
+            ui_push(&pick_list_screen, (void *)&p25_sites_list);
             break;
         case A_IDENTIFY:
             ident_screen_open();

@@ -1829,12 +1829,7 @@ static void draw(void)
 {
     const codeplug_channel_t *v = vfo();
     bool swapped = ((held & (UI_MODIFIER_SK1 | UI_MODIFIER_SK2)) == (UI_MODIFIER_SK1 | UI_MODIFIER_SK2));
-    uint32_t rx = (swapped ? v->tx_freq : v->rx_freq);
-    // on a neighbour site (p25_radio_site_select()) the receive frequency is the new control channel's, not the VFO's
-    uint32_t cc_freq = p25_radio_current_cc_frequency();
-    if (cc_freq != 0) {
-        rx = cc_freq;
-    }
+    uint32_t rx = (swapped ? v->tx_freq : p25_radio_shown_frequency(v));
     uint32_t tx = (swapped ? v->rx_freq : v->tx_freq);
     unsigned step = vfo_screen_step_of(v);
     char buffer[40];
@@ -1917,6 +1912,7 @@ static void draw(void)
     // and the squelch (FM, AM, SSB), or the monitor (#313) in its place. On a second line when they don't fit one
     // (chip_row_draw(), #551): there is room for it above the S meter
     char code[24];
+    char site[24];
     chip_row_t chips = {0};
     bool pc = ((target.id >> 24) == TX_TARGET_PC_FLAG);
 
@@ -1930,20 +1926,16 @@ static void draw(void)
         } else if (v->mode == CODEPLUG_MODE_P25) {
             char nac[12];
 
-            codeplug_text_nac(p25_radio_shown_nac(codeplug_p25_nac(v)), nac, sizeof(nac));
+            codeplug_text_nac(p25_radio_shown_nac(codeplug_channel_p25_rx_nac(v)), nac, sizeof(nac));
             // "CC": trunk following, the control channel heard (p25_radio_control_heard()); "HOLD": a talk group held
             snprintf(code, sizeof(code), "%s%s",
                      (p25_radio_held_group() != 0) ? "HOLD " : (p25_radio_control_heard() ? "CC " : ""), nac);
             chip_row_add(&chips, ICONS_COUNT, code, THEME_COLOUR_TEXT_DIM, false);
             // CS / NS: a separate block, the current or neighbour site (multisite following)
-            if (p25_radio_multisite_active()) {
-                p25_site_status_view_t st;
-                p25_radio_site_status(&st);
-                if (st.rfss != 0 || st.site != 0) {
-                    snprintf(code, sizeof(code), "%s %u.%u", p25_radio_neighbour_site() ? "NS" : "CS", st.rfss,
-                             st.site);
-                    chip_row_add(&chips, ICONS_COUNT, code, THEME_COLOUR_TEXT_DIM, false);
-                }
+            uint8_t rfss, number;
+            if (p25_radio_site_current(&rfss, &number)) {
+                snprintf(site, sizeof(site), "%s %u.%u", p25_radio_neighbour_site() ? "NS" : "CS", rfss, number);
+                chip_row_add(&chips, ICONS_COUNT, site, THEME_COLOUR_TEXT_DIM, false);
             }
         }
     } else if ((v->mode == CODEPLUG_MODE_M17) || (v->mode == CODEPLUG_MODE_YSF) || (v->mode == CODEPLUG_MODE_DSTAR)) {

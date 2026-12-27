@@ -200,7 +200,7 @@ it; the knob or ◀ ▶ change it (at once, as on the tiles); the menu key (OK) 
 <img src="manual/en/channel-details.png" alt="Channel details 1"> <img src="manual/en/channel-details-2.png" alt="Channel details 2"> <img src="manual/en/channel-details-3.png" alt="Channel details 3"> <img src="manual/en/channel-details-4.png" alt="Channel details 4">
 
 Name, receive and transmit frequencies, mode, DMR ID, colour code (the NAC on a P25 channel, the RAN on an NXDN channel, the CAN on an M17 channel, the DG-ID on a YSF channel), timeslot, TG list, contact, receive and transmit
-CTCSS/DCS, bandwidth, step, transmit timeout, Rx only, Trunking (P25 trunk following: a P25 control channel), Rate (NXDN48 / NXDN96; YSF: DN / VW), zone skip, all skip, VOX, power, squelch, beep, eco,
+CTCSS/DCS, bandwidth, step, transmit timeout, Rx only, Trunking (P25 trunk following: a P25 control channel), Multisite (its neighbour sites), Rate (NXDN48 / NXDN96; YSF: DN / VW), zone skip, all skip, VOX, power, squelch, beep, eco,
 talker alias transmit on TS1 / TS2, APRS configuration.
 
 - ▲ ▼ choose, ◀ ▶ or the knob change;
@@ -293,6 +293,15 @@ its talk group: only its calls are followed, the other talk groups' grants are i
 `CC`. The same key again releases it; it also ends on another channel. While the control channel is heard (control data decoded within the last
 second) `CC` shows before the NAC on the talk group line; no `CC`: the frequency or the NAC is wrong, or the signal is
 too weak. During a call followed, the status bar shows the voice channel's frequency (e.g. `432.5000`).
+
+**Multisite** (channel details, on a trunking channel; off by default): the sites of a system of several are listed as
+the control channel announces them. The talk group line shows the site the radio is on: `CS 1.2` (RFSS 1, site 2) on
+the channel's own frequency, `NS 1.3` on a neighbour site. **P25 Sites** (a tile of the channel grid) lists the site
+and its neighbours (up to 16) with their control channels' frequencies; `No plan`: not known until the band plan has
+been heard. Pick one: the radio goes to its control channel, follows the calls there and returns to it after each;
+the frequency shown is that site's. There is no automatic change of site. Another channel, a change of this one or the
+dual watch brings the channel's own frequency back and clears the list. The NAC received is any while it is on (sites
+may use different ones); the channel's own NAC is kept. Receive only, as all trunk following.
 
 **NXDN** (NXDN48, 6.25 kHz, or NXDN96, 12.5 kHz; conventional simplex voice, clear): the bottom bar shows `NXDN` and
 `6.25K` (NXDN96: `12.5K`); below the frequency comes the target transmitted to (a group or an individual call), with

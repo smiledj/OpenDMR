@@ -1251,10 +1251,8 @@ static void draw(void)
         snprintf(name, sizeof(name), "-> %d", direct_channel);
     }
     // 5 decimals as the VFO's (the large ones: the last two small, freq_text.h); "MHz": channel_panel.c
-    uint32_t cc_freq = p25_radio_current_cc_frequency();
-    snprintf(freq, sizeof(freq), "%lu.%05lu",
-             (unsigned long)((cc_freq != 0 ? cc_freq : radio_ch.rx_freq) / 100000),
-             (unsigned long)((cc_freq != 0 ? cc_freq : radio_ch.rx_freq) % 100000));
+    uint32_t rx_freq = p25_radio_shown_frequency(&radio_ch);
+    snprintf(freq, sizeof(freq), "%lu.%05lu", (unsigned long)(rx_freq / 100000), (unsigned long)(rx_freq % 100000));
     snprintf(tx_freq, sizeof(tx_freq), "%lu.%05lu", (unsigned long)(radio_ch.tx_freq / 100000),
              (unsigned long)(radio_ch.tx_freq % 100000));
     panel.zone = zone_text;
@@ -1294,19 +1292,15 @@ static void draw(void)
         // long, and the status bar has the GPS and scan icons too)
         char nac[12];
 
-        codeplug_text_nac(p25_radio_shown_nac(codeplug_p25_nac(&channel)), nac, sizeof(nac));
+        codeplug_text_nac(p25_radio_shown_nac(codeplug_channel_p25_rx_nac(&channel)), nac, sizeof(nac));
         // "CC": trunk following, the control channel heard (p25_radio_control_heard()); "HOLD": a talk group held
         snprintf(cc_text, sizeof(cc_text), "%s%s",
                  (p25_radio_held_group() != 0) ? "HOLD " : (p25_radio_control_heard() ? "CC " : ""), nac);
         // CS / NS: a separate block (like the TG and the NAC), the current or neighbour site while multisite following
-        if (p25_radio_multisite_active()) {
-            p25_site_status_view_t st;
-            p25_radio_site_status(&st);
-            if (st.rfss != 0 || st.site != 0) {
-                snprintf(site, sizeof(site), "%s %u.%u", p25_radio_neighbour_site() ? "NS" : "CS", st.rfss,
-                         st.site);
-                panel.line_site = site;
-            }
+        uint8_t rfss, number;
+        if (p25_radio_site_current(&rfss, &number)) {
+            snprintf(site, sizeof(site), "%s %u.%u", p25_radio_neighbour_site() ? "NS" : "CS", rfss, number);
+            panel.line_site = site;
         }
         panel.line_icon = ICONS_TALKGROUP;
         panel.line_right = cc_text;

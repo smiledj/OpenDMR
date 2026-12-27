@@ -27,62 +27,49 @@
  */
 
 /*
- * OpenDMR: P25 multisite diagnostic screen (pick list of neighbour sites).
- *
- * Pushed from the channel grid's "P25 Sites >" action when Multisite is on.  The list is filled by the receiver
- * as it decodes ADJ_STS_BCAST on the current control channel (p25_radio.c).  The left key tunes to the selected
- * site and closes the screen; the radio stays there and follows its grants normally.
+ * OpenDMR: P25 Multisite, the sites of the trunked system (channel grid, P25 Sites): the one tuned to and its neighbours,
+ * as its control channel gives them (p25_radio.c). One picked: the radio goes to its control channel and follows the
+ * calls there. "No plan": its frequency isn't known until the control channel has sent the band plan.
  */
 
 #include <stdio.h>
-#include <string.h>
-#include "codeplug.h"
-#include "list_screen.h"
-#include "text.h"
-#include "ui.h"
+
+#include "p25_sites.h"
 #include "p25_radio.h"
 #include "sound.h"
-
-static int count(void)
-{
-    int sites = p25_radio_sites_count();
-
-    return sites > 0 ? sites : 1; // empty: one row that says nothing was heard yet
-}
+#include "text.h"
+#include "ui.h"
 
 static void name(int index, char *buffer, size_t size)
 {
-    p25_site_view_t s;
+    p25_site_view_t site;
 
-    if (p25_radio_site_get(index, &s)) {
-        snprintf(buffer, size, "RFSS:%u Site:%u", s.rfss, s.site);
-    } else {
-        snprintf(buffer, size, "%s", text(TEXT_P25_SITES_EMPTY));
+    buffer[0] = '\0';
+    if (p25_radio_site_get(index, &site)) {
+        snprintf(buffer, size, "RFSS:%u Site:%u", site.rfss, site.site);
     }
 }
 
 static void value(int index, char *buffer, size_t size)
 {
-    p25_site_view_t s;
+    p25_site_view_t site;
 
-    if (!p25_radio_site_get(index, &s)) {
-        snprintf(buffer, size, "%s", text(TEXT_P25_SITES_EMPTY));
+    buffer[0] = '\0';
+    if (!p25_radio_site_get(index, &site)) {
         return;
     }
-    uint32_t frequency = p25_radio_site_frequency(s.channel);
+    uint32_t frequency = p25_radio_site_frequency(site.channel);
     if (frequency == 0) {
-        snprintf(buffer, size, "No plan");
+        snprintf(buffer, size, "%s", text(TEXT_P25_NO_PLAN));
     } else {
-        snprintf(buffer, size, "%lu.%05lu",
-                 (unsigned long)(frequency / 100000),
-                 (unsigned long)(frequency % 100000));
+        snprintf(buffer, size, "%lu.%05lu", (unsigned long)(frequency / 100000), (unsigned long)(frequency % 100000));
     }
 }
 
 static void pick(int index)
 {
     if (p25_radio_site_select(index)) {
-        ui_pop(); // back to the channel screen, which shows the new CC
+        ui_pop(); // the home screen, with the site's frequency
     } else {
         ui_key_beep(SOUND_ERROR);
     }
@@ -91,9 +78,8 @@ static void pick(int index)
 const ui_pick_list_t p25_sites_list = {
     .title = TEXT_P25_SITES,
     .icon = ICONS_COUNT,
-    .count = count,
+    .count = p25_radio_sites_count,
     .name = name,
     .value = value,
     .pick = pick,
-    .action = TEXT_P25_SITES_SELECT,
 };
