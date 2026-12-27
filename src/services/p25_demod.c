@@ -38,7 +38,7 @@
  *   close together, refined to an eighth of a sample, starts the time line at its first symbol.
  * - locked: each symbol from the time line, scaled by the gain and DC, through the levels' running means (DMR's
  *   relevel, symbol by symbol: the thresholds evenly spaced between the outer two) and the 3-tap equaliser (one symbol
- *   late, its middle tap the mode's), decided, out: on weak recordings 1037 symbols wrong of 35000 to 436
+ *   late, its taps the mode's), decided, out: on weak recordings 1037 symbols wrong of 35000 to 436
  *   (p25_soft/py/check.py weak1 .. weak5). The thresholds from all four means (as fsk4_relevel()) were 476 there, and
  *   on YSF through the 12.5 kHz filter they ran away: a squeezed -3 (after a +3) taken as a -1 pulled the -1 mean out,
  *   the -3/-1 threshold with it, more -3s taken as -1s; 45 of 55 room command slices wrong in a call, an
@@ -69,7 +69,7 @@
 #define LEVEL_RATE 5                 // the levels' running means: 1/32 of each symbol
 
 // P25's frame sync: 24 dibits; hunting, of their signs at least 21 right (or at most 3: the other polarity)
-static const p25_demod_sync P25_SYNC = {0x5575F5FF77FFULL, 24, 21, 243};
+static const p25_demod_sync P25_SYNC = {0x5575F5FF77FFULL, 24, 21, 250, 0};
 
 static int8_t level_of(unsigned dibit)
 {
@@ -237,7 +237,7 @@ static void track(p25_demod *d)
 {
     while (d->locked && fsk4_have(&d->x, sym_t(d->t, d->k + 1) + TRACK * FINE_STEP)) {
         int32_t z0 = symbol(d, d->k);
-        unsigned db = decide((d->sync->eq_center * d->z1 - 13 * (d->z2 + z0)) >> 8); // symbol k - 1, equalised
+        unsigned db = decide((d->sync->eq_center * d->z1 - d->sync->eq_side * (d->z2 + z0)) >> 8); // k - 1, equalised
         d->z2 = d->z1;
         d->z1 = z0;
         d->k++;

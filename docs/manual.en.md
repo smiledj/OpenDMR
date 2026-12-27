@@ -557,6 +557,8 @@ While transmitting:
   - Stop on signal off: noted, and the scan goes on. On: it stops at the signals checked and plays them in the mode
     found; the VFO's own mode is back when the scan goes on, and ending the scan there leaves the VFO on that frequency
     and mode.
+  - The control channel of a trunked NXDN system is identified too, with its RAN (`NXDN48 RAN37`): there is nothing to
+    hear on it, and its calls are not followed.
   - A frequency identified is not looked at again for a minute. ◀ / ▶ while it identifies: on without waiting.
   - **Signals found** (the second row): the last ones identified (up to 16, until power off); the menu key on a row sets
     the VFO in use to its frequency, mode and colour code (NAC, RAN ...) and ends the scan.

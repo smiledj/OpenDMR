@@ -93,8 +93,8 @@ volatile uint32_t ysf_tx_lead = 192;
 volatile uint32_t ysf_tx_low_power;    // not 0: 50 mW (tests with the radios side by side)
 volatile uint32_t ysf_tx_stats[4];     // calls, frames, the longest AMBE encoding (us), underruns (the last call's)
 
-// hunting: 17 of 20 signs right; the equaliser's middle tap YSF's (p25_demod.h)
-static const p25_demod_sync DEMOD_SYNC = {YSF_SYNC, YSF_SYNC_DIBITS, 17, 259};
+// hunting: 17 of 20 signs right; the equaliser's taps YSF's (p25_demod.h)
+static const p25_demod_sync DEMOD_SYNC = {YSF_SYNC, YSF_SYNC_DIBITS, 17, 259, 13};
 
 static p25_demod dm OVERLAY_BSS;
 static ysf_rx rx OVERLAY_BSS;

@@ -94,6 +94,19 @@ extern volatile uint32_t p25_phy_tx_underrun; // blocks sent as zeros, the strea
 // waits for the RF): the RF on the channel's Tx frequency (low_power: 50 mW, else the channel's power), the first
 // blocks from the FIFO into the send RAM, the modem sending; -1 if the physical layer is busy. p25_phy_tx_end(): the
 // modem as it was, back to receive.
+// p25_phy_tx_shape(): symbols shaped by the software instead of the modem's 4FSK for the next transmission, after
+// p25_phy_tx_reset(), before the begin; deviation: level 1 in the FM path's units (0.70 Hz each with the
+// 4FSK level as calibrated, MODEM_MOD_SCALE_ONE, which scales this path too), 0: the modem's 4FSK
+typedef struct {
+    const int16_t *pulse; // one symbol's share in the frequency, Q12, span x sps samples at 38.4 kHz
+    uint8_t sps;          // samples a symbol: 256 a multiple of it
+    uint8_t span;         // symbols the pulse lasts, at most 10
+    int8_t level[4];      // of the dibits 0 .. 3
+} p25_phy_shape_t;
+void p25_phy_tx_shape(const p25_phy_shape_t *shape, uint32_t deviation);
+bool p25_phy_tx_sent(void); // nothing whole left in the FIFO
+void p25_phy_tx_tick(void); // the FreeRTOS tick hook (systime.c)
+extern volatile uint32_t p25_phy_tx_late;
 void p25_phy_tx_reset(void); // the FIFO emptied, the counters zeroed
 void p25_phy_tx_put(const uint8_t *dibits, int n);
 uint32_t p25_phy_tx_level(void); // dibits in the FIFO

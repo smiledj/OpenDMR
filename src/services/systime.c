@@ -200,6 +200,7 @@ void RAM_CODE vApplicationTickHook(void)
     uint32_t ms = systime_ms;
 
     afrec_tick();
+    p25_phy_tx_tick();
     if (ms != last_ms) {
         last_ms = ms;
         still = 0;

@@ -347,7 +347,7 @@ uint32_t afrx_fifo_finish(bool keyed)
     uint32_t underruns = 0;
     if (keyed) {
         p25_phy_tx_pad(); // the last block whole: sent
-        while ((p25_phy_tx_level() >= P25_PHY_BLOCK_BYTES * 4) && (p25_phy_tx_underrun < 10)) {
+        while (!p25_phy_tx_sent() && (p25_phy_tx_underrun < 10)) {
             vTaskDelay(pdMS_TO_TICKS(5));
         }
         vTaskDelay(pdMS_TO_TICKS(60)); // the last blocks out of the modem

@@ -125,6 +125,12 @@ static void unpack(const result_t *r, ident_result_t *out)
     out->encrypted = r->encrypted;
 }
 
+// dBm as a result keeps it (8 bits): a signal gone reads under -128
+static int8_t kept_dbm(int dbm)
+{
+    return (int8_t)((dbm < -128) ? -128 : dbm);
+}
+
 scan_ident_t scan_ident_known(uint32_t frequency, int dbm)
 {
     uint32_t ms = systime_get_ms();
@@ -143,7 +149,7 @@ scan_ident_t scan_ident_known(uint32_t frequency, int dbm)
         } else if ((ms - r->at_ms) >= KNOWN_MS) {
             continue;
         } else if (d <= SAME_APART) {
-            r->dbm = (int8_t)dbm;
+            r->dbm = kept_dbm(dbm);
             if (wanted(r->mode)) {
                 now.frequency = r->frequency;
                 now.dbm = r->dbm;
@@ -192,7 +198,7 @@ static void keep(const ident_result_t *f)
 void scan_ident_start(uint32_t frequency, int dbm)
 {
     now.frequency = frequency;
-    now.dbm = (int16_t)((dbm < -128) ? -128 : dbm);
+    now.dbm = kept_dbm(dbm);
     now.analog = false;
     now.turns = ident_radio_stats.switches;
     now.since = systime_get_ms();

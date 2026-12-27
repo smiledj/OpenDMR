@@ -33,7 +33,8 @@
 //           (repeater) or the direct mode sync; the EMB's PI: encrypted
 //   P25     a frame's NID (BCH): the NAC; the ALGID of an HDU / LDU2 not clear: encrypted
 //   YSF     a FICH with its CRC: the DG-ID
-//   NXDN    two frames with their LICH and SACCH (CRC) of the same RAN (NXDN48 and NXDN96 each their own)
+//   NXDN    two frames with their LICH and SACCH, or a control channel's CAC (CRC), of the same RAN (NXDN48 and
+//           NXDN96 each their own)
 //   D-STAR  a header with its P_FCS, or two data syncs (420 ms apart, as the voice frames count)
 //   M17     a lock verified (an LSF's CRC, or two LICHs in a row: m17_demod_fast.c); the CAN once an LSF decodes
 // All at once take too much of the CPU: the demodulators in two groups taken in turn (A: DMR, P25, YSF, D-STAR; B:
@@ -69,7 +70,7 @@
 volatile ident_radio_stats_t ident_radio_stats;
 volatile uint32_t ident_all_at_once;
 
-static const p25_demod_sync YSF_DEMOD_SYNC = {YSF_SYNC, YSF_SYNC_DIBITS, 17, 259}; // as ysf_radio.c
+static const p25_demod_sync YSF_DEMOD_SYNC = {YSF_SYNC, YSF_SYNC_DIBITS, 17, 259, 13}; // as ysf_radio.c
 
 static struct {
     int16_t rrc_hist[2 * FSK4_RRC_TAPS];
@@ -204,7 +205,7 @@ static void on_ysf_dibit(void *ctx, int dibit)
 static void on_nxdn_frame(void *ctx, const nxdn_frame_t *f)
 {
     int k = (int)(intptr_t)ctx; // 0 NXDN48, 1 NXDN96
-    if (!f->lich_ok || !f->sacch_ok) {
+    if (!f->lich_ok || (!f->sacch_ok && !f->cac_ok)) {
         return;
     }
     int ran = f->sacch_sr & 0x3F;

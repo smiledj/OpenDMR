@@ -13,7 +13,7 @@ OpenDMR 的 NXDN 研究和实现（分支 `feature/nxdn`）。只按公开规范
 | `py/chip.py` | 电台物理层抓到的符号（`p25_phy.py --dibits`，4800 符号/秒）按 NXDN48 分析：每块电平分布、两个采样相位、和发送的帧逐符号比对（`--reference`）、解 LICH / SACCH / VCH |
 | `py/pi.py`、`py/pi_switch.py`、`py/run_alt.py`、`py/sweep.py` | 树莓派热点（Pi-Star + pistar-signal-gen）：ssh 控制（地址、密码只放环境变量 `PISTAR_HOST` / `PISTAR_PASS`）、P25 / NXDN 交替发射、交替发射同时在电台上抓取、增益和频偏扫描 |
 | `py/radio_tx.py`、`py/radio_pair.py`、`py/chip96.py`、`py/patterns.py` | 电台对电台的 NXDN96：固件 `p25_phy_tx_test(..., 1)` 循环发 `p25_phy_tx_loop` 里的符号；先让接收端开始抓、发射时写频线保持安静、发完再读回；按 4800 符号/秒分析；简单图样帧 |
-| `py/tx_test.py`、`py/hs_sweep.py`、`py/hs_trace.py`、`py/hs_compare.py`、`py/tx_level.py`、`c/check_tx.py` | 固件发射的测试：两台电台一发一收看计数器；热点（MMDVMHost 开 NXDN）收我们的信号，扫参数看日志；从 MMDVMHost 的调制解调器跟踪里取帧、找 FSW、和我们发的帧逐比特比；用另一台电台的鉴频器量频偏；电脑上编译固件的发射部分和 `tx.py` 逐符号对比 |
+| `py/tx_test.py`、`py/hs_sweep.py`、`py/hs_trace.py`、`py/hs_compare.py`、`py/tx_level.py`、`c/check_tx.py`、`c/check_cac.py` | 固件发射的测试：两台电台一发一收看计数器；热点（MMDVMHost 开 NXDN）收我们的信号，扫参数看日志；从 MMDVMHost 的调制解调器跟踪里取帧、找 FSW、和我们发的帧逐比特比；用另一台电台的鉴频器量频偏；电脑上编译固件的发射部分和 `tx.py` 逐符号对比；`check_cac.py`：固件的接收部分收集群控制信道（CAC，#774） |
 | `py/sym_errors.py` | 固件接收（`c/test_core.c` 用 `NXDN_DEBUG` 编译，`NXDN_SYM_OUT`）的符号误码：CRC 通过的 SACCH、FACCH1 重新编码就是发的符号，逐个和判决前的软符号比；按发送电平列出判成什么、均值、标准差 |
 | `py/probe_l2.py` | 排查用：各种交织、打孔、抽头顺序的组合，看哪种和录音对得上 |
 | `data/` | 下载的规范 PDF 和录音，**不进仓库**（`.gitignore`）：`spec/NXDN-TS-1-*.pdf`（qsl.net/k/kb9mwr 的镜像）、`iq/NXDN48 IQ.wav`、`iq/NXDN96 IQ.wav`（sigidwiki.com 的 NXDN_IQ.zip） |
@@ -257,7 +257,7 @@ COM22 用 `tap_grab.py` 抓 40 段 256 ms 录音，电脑上 `tap_ber.py`（`nxd
 |---|---|---|
 | 原来（低通 1440 Hz） | 0.67 %，80 帧有错，3 帧错 3 位以上 | 0.82 %，87 帧有错，2 帧 |
 | 每帧按判决重估电平（`fsk4_relevel`） | 0.43 % | 0.68 % |
-| **低通 2000 Hz + 重估电平（现在）** | **0.06 %，9 帧有错** | **0.29 %，44 帧有错，0** |
+| **低通 2000 Hz + 重估电平（到 2026-12-26）** | **0.06 %，9 帧有错** | **0.29 %，44 帧有错，0** |
 
 - 1440 Hz 的低通太窄，码间干扰比放进来的噪声更伤；2400 Hz 以上又变差。
 - DMR / M17 的三抽头均衡在这里更差（系数重新拟合后最多到 0.30 %，低通放宽后就不需要了）；根升余弦（α 0.2、0.35）
@@ -269,6 +269,22 @@ COM22 用 `tap_grab.py` 抓 40 段 256 ms 录音，电脑上 `tap_ber.py`（`nxd
 - 复核（同日，修了 FD6818 切过 SSB 后中频为 0、AFC 关着的问题之后，`c110_*`，−113 dBm）：有信号的部分低通 1440 +
   重估电平 36 个错比特 / 208 帧，低通 2000 + 重估电平 4 个；发射结束后的噪声里偶尔锁上一次、解出两帧乱码（1440 时没有）。
   前两批录音是在 FD6818 被切坏的状态下录的，结论不变。
+
+## NXDN48 的标准波形和匹配滤波（2026-12-26）
+
+- 规范（TS 1-A 3.4、3.5）：发射是根升余弦（α 0.2）× sinc，接收是根升余弦 ÷ sinc，两边合起来符号之间没有干扰。
+- 发射：以前每个符号在调制器的 4800 符号/秒上发两次，匹配接收后的符号误差约 0.33。现在软件按标准成形
+  （`p25_phy_tx_shape()`，38.4 kHz 写进 FM 发射缓冲，`tx_pulse`），实测误差 0.46 → 0.07，99 % 带宽 4.4 → 3.5 kHz。
+- 接收：2000 Hz 低通换成标准的匹配滤波（`rx_filter`）。
+- HackRF 作信号源，COM10 接收，−121 dBm（电台自己的读数，没校准），误码率：
+
+  | 发射波形 | 2000 Hz 低通 | 匹配滤波（现在） |
+  |---|---|---|
+  | 以前 | 2.69 % | 1.51 % |
+  | 标准（现在） | 4.67 % | **0.67 %** |
+
+- 标准波形配以前的低通比旧波形差：还没升级的 OpenDMR 收新的发射，弱信号时会差一些。
+- 原厂 NXDN 电台还没有试过。
 
 ## 固件里的 NXDN96 接收（2026-12-10，商用中继）
 

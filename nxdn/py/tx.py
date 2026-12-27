@@ -28,6 +28,7 @@ FSW = [-3, 1, -3, 3, -3, -3, 3, 3, -1, 3]
 PREAMBLE = 0x5775FD          # Table 4.4-1: 24 bits
 LICH_FIRST = 0b1000000       # non-superframe SACCH, two FACCH1, SU
 LICH_VOICE = 0b1010110       # superframe SACCH, VCH only, SU
+LICH_CAC = 0b0000001         # a trunked system's control channel (RCCH), outbound, normal data
 LICH_LAST = 0b1000000        # as the first: non-superframe SACCH, two FACCH1, SU
 
 
@@ -73,6 +74,18 @@ def call(voice, src, dst, ran, baud):
     syms += frame(LICH_LAST, l2.sacch_encode(ran & 0x3F, l2.bits_of(rel)[:18]),
                   l2.facch1_encode(rel) + l2.facch1_encode(rel))
     return np.array(syms, float), n
+
+
+def control_channel(frames, ran, seed=1):
+    """a trunked system's control channel (4.4.1, outbound): CACs with random content, E and Post bits, not a real
+    system's messages"""
+    rng = np.random.default_rng(seed)
+    syms = []
+    for _ in range(frames):
+        cac = l2.cac_encode(ran & 0x3F, [int(b) for b in rng.integers(0, 2, 144)])
+        body = np.array(lich_symbols(LICH_CAC) + list(cac) + [float(v) for v in rng.choice([-3, -1, 1, 3], 24)])
+        syms += list(FSW) + list(body * (1 - 2 * scrambler(0)))
+    return np.array(syms, float)
 
 
 def rrc(alpha, sps, span=8):

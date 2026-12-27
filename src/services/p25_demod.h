@@ -48,9 +48,12 @@ typedef struct {
     uint64_t word;  // n dibits, the first sent the highest
     int n;          // 24 at most
     int hunt_signs; // hunting: of the n symbols' signs at least this many right
-    int eq_center;  // the equaliser's middle tap (Q8; the outer two -13 each): P25 243, which its transmit filter
-                    // wants; YSF 259: ours (root raised cosine) needs 258 or more through the 12.5 kHz filter (243
-                    // shrank a +3's -3 neighbour to a -1), a hotspot's (raised cosine 0.5) 262 or less
+    int eq_center;  // the equaliser's middle tap (Q8) ...
+    int eq_side;    // ... and its outer two, subtracted. P25 250 and 0: none, only the outer levels' thresholds a little
+                    // out (243 and 13 were for the narrow IF filter, trx_fd68xx.c BANDWIDTH_DIGITAL: 2.6 % of the bits
+                    // wrong instead of 1.7 without it, 2026-12-26). YSF 259 and 13: ours (root raised cosine) needs 258
+                    // or more through the 12.5 kHz filter (243 shrank a +3's -3 neighbour to a -1), a hotspot's (raised
+                    // cosine 0.5) 262 or less
 } p25_demod_sync;
 
 // Times in samples Q12

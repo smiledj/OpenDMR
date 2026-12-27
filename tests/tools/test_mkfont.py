@@ -10,7 +10,7 @@ mkfont = pytest.importorskip('mkfont')  # needs Pillow
 
 
 def test_fitting_glyph_and_none_pass():
-    mkfont.check_glyph(0x41, (255, 255, -128, 127, 255, 0xFFFFFE))
+    mkfont.check_glyph(0x41, (255, 255, -128, 127, 255, 0x7FFFFF))
     mkfont.check_glyph(0x42, (0, 0, 0, 0, 0, mkfont.GLYPH_NONE))
 
 
@@ -19,7 +19,7 @@ def test_fitting_glyph_and_none_pass():
     ((1, 1, -129, 0, 1, 0), 'x offset'),
     ((1, 1, 0, 128, 1, 0), 'y offset'),
     ((1, 1, 0, 0, 256, 0), 'advance'),
-    ((1, 1, 0, 0, 1, 0xFFFFFF), 'bitmap offset'),
+    ((1, 1, 0, 0, 1, mkfont.GLYPH_EXT), 'bitmap offset'),
 ])
 def test_oversize_field_refused(glyph, field):
     with pytest.raises(SystemExit, match=field):

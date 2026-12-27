@@ -40,8 +40,8 @@
  *
  * Transmit (transmit(), the PTT): the recording stopped, the mic's 20 ms frames through our AMBE+2 encoder, 4 a frame
  * (nxdn_core.c: a lead, the preamble, a first frame with the VCALL, voice frames, a last with the TX_REL) through the
- * P25 physical layer's transmit FIFO (4800 symbols/s): each NXDN48 symbol twice, the modem's 4FSK level scaled to
- * NXDN48's deviation meanwhile (modem_set_mod_scale()); NXDN96's symbols once, at its own deviation, each voice frame
+ * P25 physical layer's transmit FIFO: NXDN48's symbols shaped by the software at 2400 symbols/s
+ * (p25_phy_tx_shape()); NXDN96's by the modem's 4FSK at 4800, its level scaled (nxdn_tx_dev96), each voice frame
  * followed by a FACCH1 frame (the VCALL) as the commercial radios send; then the recording again.
  */
 
@@ -119,6 +119,24 @@ static uint8_t tx_syms[TX_LEAD_MAX + NXDN_PREAMBLE_SYMS + NXDN_TX_SYMS_MAX] OVER
 static uint8_t tx_dibits[2 * NXDN_FRAME_SYMS] OVERLAY_BSS;
 // the deviation: the modem's 4FSK level (+3 = 1944 Hz, as DMR; nxdn/README.md) times this / 1024: NXDN48's 1050 Hz
 volatile uint32_t nxdn_tx_dev = 553;
+// NXDN48 shaped as the standard has it (TS 1-A 3.4: root raised cosine 0.2 x sinc, at 2400 symbols/s), which the modem
+// can't: each symbol sent twice at its 4800 left an error of 0.34 of the way to the next decision (rms, calculated;
+// this pulse of 10 symbols 0.01)
+static const int16_t tx_pulse[160] = {
+    -32, -27, -20, -11, 0, 11, 23, 35, 47, 57, 65, 70, 72, 70, 65, 56,
+    43, 27, 8, -13, -36, -58, -80, -100, -117, -129, -136, -137, -132, -119, -100, -75,
+    -43, -7, 32, 74, 115, 155, 190, 220, 241, 253, 254, 243, 219, 182, 133, 74,
+    5, -71, -151, -231, -309, -380, -439, -484, -509, -511, -488, -435, -352, -237, -91, 88,
+    295, 530, 788, 1065, 1355, 1653, 1953, 2248, 2531, 2796, 3037, 3247, 3422, 3557, 3648, 3695,
+    3695, 3648, 3557, 3422, 3247, 3037, 2796, 2531, 2248, 1953, 1653, 1355, 1065, 788, 530, 295,
+    88, -91, -237, -352, -435, -488, -511, -509, -484, -439, -380, -309, -231, -151, -71, 5,
+    74, 133, 182, 219, 243, 254, 253, 241, 220, 190, 155, 115, 74, 32, -7, -43,
+    -75, -100, -119, -132, -137, -136, -129, -117, -100, -80, -58, -36, -13, 8, 27, 43,
+    56, 65, 70, 72, 70, 65, 57, 47, 35, 23, 11, 0, -11, -20, -27, -32,
+};
+static const p25_phy_shape_t tx_shape48 = {tx_pulse, 16, 10, {1, 3, -1, -3}};
+volatile uint32_t nxdn_tx_units = 500; // the level +1 (350 Hz) in the FM path's units; 0: the modem's 4FSK, twice
+static bool tx_shaped;
 volatile uint32_t nxdn_tx_dev96 = 1365; // NXDN96's 2400 Hz (M17's, the same 4FSK at 4800 symbols/s)
 volatile uint32_t nxdn_tx_lead = 144;   // symbols (+3, -3 ...) before the preamble: the first voice frame's time
 volatile uint32_t nxdn_tx_low_power;    // not 0: 50 mW (tests with the radios side by side)
@@ -270,6 +288,9 @@ static void on_frame(void *ctx, const nxdn_frame_t *f)
             return;
         }
     }
+    if (f->cac_ok) { // a trunked system's control channel (always on the air): nothing to hear, the scan goes on
+        return;
+    }
     heard = true;
     heard_at = xTaskGetTickCount();
     if (f->sacch_ok) {
@@ -355,8 +376,7 @@ static const voice_play_cfg_t play_cfg = {
 
 /* ---- transmit ---- */
 
-// Symbols (dibits) into the physical layer's FIFO, which sends 4800 a second: NXDN48's each twice (twice), NXDN96's
-// as they are
+// Symbols (dibits) into the physical layer's FIFO; twice: NXDN48's through the modem's 4FSK, which sends 4800 a second
 static void put_symbols(const uint8_t *syms, int n, bool twice)
 {
     if (!twice) {
@@ -377,7 +397,7 @@ static void put_symbols(const uint8_t *syms, int n, bool twice)
 // the call's symbols at its rate
 static void put(const uint8_t *syms, int n)
 {
-    put_symbols(syms, n, !nxdn96);
+    put_symbols(syms, n, !nxdn96 && !tx_shaped);
 }
 
 /* A transmission while the PTT stays held (afrx.c: the call ended, the playback and the recording off): the lead, the preamble and
@@ -388,7 +408,11 @@ static void put(const uint8_t *syms, int n)
 static void transmit(void)
 {
     vocoderReset();
-    afrx_fifo_prepare(nxdn96 ? nxdn_tx_dev96 : nxdn_tx_dev);
+    tx_shaped = !nxdn96 && nxdn_tx_units;
+    afrx_fifo_prepare(tx_shaped ? MODEM_MOD_SCALE_ONE : (nxdn96 ? nxdn_tx_dev96 : nxdn_tx_dev));
+    if (tx_shaped) {
+        p25_phy_tx_shape(&tx_shape48, nxdn_tx_units);
+    }
     nxdn_tx_stats[0]++;
 
     // the lead as long at both rates (sent twice: NXDN48's symbols), then the preamble and the first frame
@@ -396,7 +420,7 @@ static void transmit(void)
     for (uint32_t i = 0; i < lead; i++) {
         tx_syms[i] = (i & 1) ? 3 : 1; // +3, -3
     }
-    put_symbols(tx_syms, (int)lead, true);
+    put_symbols(tx_syms, (int)lead, !tx_shaped);
     put(tx_syms, nxdn_tx_begin(&tx, tx_src, tx_dst, tx_ran, tx_individual ? NXDN_CALL_INDIVIDUAL : NXDN_CALL_GROUP,
                                nxdn96, tx_syms));
     bool started = afrx_fifo_key(nxdn_tx_low_power != 0);

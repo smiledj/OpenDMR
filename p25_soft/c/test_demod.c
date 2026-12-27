@@ -27,7 +27,7 @@ int main(int argc, char **argv)
     if (!in || !out) {
         return 1;
     }
-    static const p25_demod_sync ysf_sync = {YSF_SYNC, YSF_SYNC_DIBITS, 17, 259};
+    static const p25_demod_sync ysf_sync = {YSF_SYNC, YSF_SYNC_DIBITS, 17, 259, 13};
     if (getenv("YSF")) {
         p25_demod_init_sync(&d, cb, NULL, &ysf_sync);
     } else {

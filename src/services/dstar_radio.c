@@ -42,8 +42,8 @@
  * Transmit (transmit(), the PTT): the recording stopped, the mic's 20 ms frames through our vocoder's D-STAR encoder:
  * the bit sync, the frame sync, the header (from the radio's callsign; YOUR, MY2 and the repeater or hotspot from the
  * D-STAR settings block and the channel's flag: route()), voice frames with the header resent and the settings' message
- * in their slow data, the end pattern; the bits through the P25 physical layer's transmit FIFO (4800 symbols/s,
- * only +3 and -3), the modem's 4FSK level scaled to D-STAR's +-1.2 kHz (dstar_tx_dev).
+ * in their slow data, the end pattern; the bits through the P25 physical layer's transmit FIFO (4800 a second, as +3
+ * and -3), shaped as GMSK by the software and sent by the baseband's FM path at 38.4 kHz (p25_phy_tx_shape()).
  *
  * The receiver's state lives in the AMBE overlay's RAM after the vocoder's (ckcpu.ld .dstar_rx, as YSF's).
  */
@@ -55,6 +55,7 @@
 #include "task.h"
 #include "systime.h"
 #include "vocoder.h"
+#include "modem.h"
 #include "p25_phy.h"
 #include "p25_radio.h"
 #include "dstar_core.h"
@@ -303,9 +304,21 @@ static void end_call(void)
 
 #define TX_LEAD_MAX 640 // bits of bit sync at most (133 ms; tx_bits_buf holds 660)
 
-// the 4FSK level (MODEM_MOD_SCALE_ONE 1024: P25's +-1.8 kHz) for D-STAR's +-1.2 kHz (GMSK, h 0.5 at 4800 bit/s): only
-// the outer symbols are sent (a 1 +3, a 0 -3); the chip shapes them with its raised cosine, not D-STAR's Gaussian
-volatile uint32_t dstar_tx_dev = 683;
+// the 4FSK level (MODEM_MOD_SCALE_ONE 1024: P25's +-1.8 kHz) for D-STAR (GMSK, h 0.5 at 4800 bit/s: +-1.2 kHz in a run
+// of the same bits, about 1.08 kHz where they alternate). Only the outer symbols are sent (a 1 +3, a 0 -3); the chip
+// shapes them with its root raised cosine, not D-STAR's Gaussian, and alternating bits go 1.4 times as far as a run:
+// 683 has the run right (1.24 kHz) but 1.72 kHz for alternating bits, and an IC-705 received none of it (#760).
+// 470: 0.85 and 1.18 kHz. The IC-705 took 300 to 525 (400 to 525 also +-900 Hz off), 560 now and then, 600 never
+volatile uint32_t dstar_tx_dev = 470;
+// GMSK, BT 0.5: a bit's Gaussian pulse is three bits long
+static const int16_t gmsk_pulse[24] = {
+    1, 4, 19, 69, 202, 488, 981, 1666,
+    2429, 3110, 3589, 3825, 3825, 3589, 3110, 2429,
+    1666, 981, 488, 202, 69, 19, 4, 1,
+};
+static const p25_phy_shape_t gmsk = {gmsk_pulse, 8, 3, {0, 1, 0, -1}};
+volatile uint32_t dstar_tx_gmsk = 1714; // GMSK, the FM path's units: a run at 1200 Hz, alternating bits 1040 Hz
+                                        // (measured 2026-12-26); 0: the modem's 4FSK at dstar_tx_dev
 volatile uint32_t dstar_tx_low_power;    // not 0: 50 mW (tests with the radios side by side)
 // bits of bit sync (1010...) before the frame sync: the standard's 64 (13 ms); the hotspot (MMDVM_HS) received the
 // header with 32 to 320, 3 of 3 each. 160 cost 20 ms of voice delay for nothing (2026-12-03: 310 - 326 ms PTT to voice)
@@ -448,7 +461,8 @@ static void transmit(void)
 {
     p25_ev_log(70, 0); // the delay log (p25_radio.c): D-STAR transmit() begins (the mic on)
     vocoderReset();
-    afrx_fifo_prepare(dstar_tx_dev);
+    afrx_fifo_prepare(dstar_tx_gmsk ? MODEM_MOD_SCALE_ONE : dstar_tx_dev);
+    p25_phy_tx_shape(&gmsk, dstar_tx_gmsk);
     dstar_tx_stats[0]++;
     dstar_tx_stats[1] = 0;
 

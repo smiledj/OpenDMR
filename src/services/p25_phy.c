@@ -44,6 +44,7 @@
 #include "radio_hooks.h"
 #include "imbe.h"
 #include "p25_frame.h"
+#include "modem.h"
 #include "p25_phy.h"
 
 #define WORK_MODE_PHY_CONTINUOUS 0x02
@@ -595,6 +596,9 @@ void RAM_CODE p25_phy_rx_slot_isr(void)
 volatile uint32_t p25_phy_tx_state;
 volatile uint32_t p25_phy_tx_blocks;
 volatile uint32_t p25_phy_tx_underrun;
+static const p25_phy_shape_t *tx_shape; // the next transmission's; NULL: the modem's 4FSK
+static int32_t shape_dev;               // level 1 in the TX RAM's units
+volatile uint32_t p25_phy_tx_late; // shaped here: halves the tick did not fill in time
 volatile uint32_t p25_phy_tx_xor; // each dibit sent XOR this: 2 turns the symbols over (+3 <-> -3, +1 <-> -1), a test
 volatile uint32_t p25_phy_tx_isr_n = UINT32_MAX, p25_phy_tx_isr_us, p25_phy_tx_isr_next;
 volatile uint32_t p25_phy_tx_isr_first[4]; // the first interrupts' times (tests)
@@ -643,6 +647,9 @@ void p25_phy_tx_put(const uint8_t *d, int n)
 // stay in the FIFO, zeros sent in its place
 void p25_phy_tx_pad(void)
 {
+    if (tx_shape) {
+        return; // symbol by symbol
+    }
     uint32_t rest = (fifo_in - fifo_out) % TX_BLOCK_DIBITS;
     if (rest) {
         for (uint32_t i = rest; i < TX_BLOCK_DIBITS; i++) {
@@ -650,6 +657,11 @@ void p25_phy_tx_pad(void)
             fifo_in++;
         }
     }
+}
+
+bool p25_phy_tx_sent(void)
+{
+    return p25_phy_tx_level() < (tx_shape ? 1 : TX_BLOCK_DIBITS);
 }
 
 // the next 144 dibits as 36 bytes; zeros (and an underrun) if the stream isn't there; true: data
@@ -706,7 +718,97 @@ void p25_phy_tx_reset(void)
 {
     p25_phy_tx_isr_n = UINT32_MAX;
     fifo_in = fifo_out = 0;
-    p25_phy_tx_blocks = p25_phy_tx_underrun = 0;
+    p25_phy_tx_blocks = p25_phy_tx_underrun = p25_phy_tx_late = 0;
+    tx_shape = NULL;
+}
+
+/* ---- symbols shaped here, sent through the FM path (D-STAR, NXDN48) ----
+
+   The modem shapes 4800 symbols/s with a root raised cosine of 0.2, right for DMR and YSF only. Another shape or rate
+   (p25_phy_shape_t: the pulse of one symbol) is made here at 38.4 kHz into the TX RAM of the baseband's FM path
+   (modem_fm_ram_*: two halves of 6.67 ms), the rate set by the same divider as the recording's. The 1 ms tick fills
+   the half not being played, SHAPE_CHUNK samples at a time, with the symbols from the FIFO above. */
+#define SHAPE_CHUNK    64
+#define SHAPE_SPAN_MAX 10
+static volatile bool shape_on;        // the tick fills the TX RAM
+static int shape_half, shape_pos;     // the half being filled, its samples done
+static bool shape_starved;            // the FIFO ran empty
+static int32_t shape_line[SHAPE_SPAN_MAX]; // the last symbols x the deviation, the newest first
+
+void p25_phy_tx_shape(const p25_phy_shape_t *shape, uint32_t deviation)
+{
+    tx_shape = deviation ? shape : NULL;
+    shape_dev = (int32_t)deviation;
+}
+
+static void RAM_CODE shape_symbol(uint32_t at)
+{
+    const p25_phy_shape_t *s = tx_shape;
+    int32_t next = 0; // the FIFO empty: the carrier alone
+    if (fifo_in != fifo_out) {
+        next = s->level[fifo[fifo_out % TX_FIFO] & 3] * shape_dev;
+        fifo_out++;
+        if (shape_starved) { // it went on: a gap, not the end
+            shape_starved = false;
+            p25_phy_tx_underrun++;
+        }
+    } else {
+        shape_starved = true;
+    }
+    for (int k = s->span - 1; k > 0; k--) {
+        shape_line[k] = shape_line[k - 1];
+    }
+    shape_line[0] = next;
+    for (int i = 0; i < s->sps; i++) {
+        int32_t v = 0;
+        const int16_t *h = &s->pulse[i];
+        for (int k = 0; k < s->span; k++, h += s->sps) {
+            v += shape_line[k] * *h;
+        }
+        modem_fm_ram_put(at + (uint32_t)i, (int16_t)(v >> 12));
+    }
+}
+
+void RAM_CODE p25_phy_tx_tick(void)
+{
+    if (!shape_on) {
+        return;
+    }
+    int half = modem_fm_ram_cpu_half();
+    if ((half >= 0) && (half != shape_half)) {
+        if ((shape_half >= 0) && (shape_pos < MODEM_FM_RAM_HALF)) {
+            p25_phy_tx_late++;
+        }
+        shape_half = half;
+        shape_pos = 0;
+        p25_phy_tx_blocks++;
+    }
+    if (shape_half < 0) {
+        return;
+    }
+    for (int n = 0; (n < SHAPE_CHUNK) && (shape_pos < MODEM_FM_RAM_HALF); n += tx_shape->sps) {
+        shape_symbol((uint32_t)(shape_half * MODEM_FM_RAM_HALF + shape_pos));
+        shape_pos += tx_shape->sps;
+    }
+}
+
+static void shape_begin(void)
+{
+    modem_fm_ram_transmit(true);
+    saved_rate = AFREC_RATE_REG;
+    AFREC_RATE_REG = (saved_rate & ~AFREC_RATE_MASK) | (AFREC_DIV << AFREC_RATE_SHIFT);
+    shape_half = -1;
+    shape_pos = 0;
+    shape_starved = false;
+    memset(shape_line, 0, sizeof(shape_line));
+    shape_on = true;
+}
+
+static void shape_end(void)
+{
+    shape_on = false;
+    AFREC_RATE_REG = saved_rate;
+    modem_fm_ram_transmit(false);
 }
 
 volatile uint32_t p25_phy_tx_reset_us;
@@ -729,6 +831,11 @@ int p25_phy_tx_begin_at(bool low_power, uint32_t at)
     tx_active = true; // the DMR engine stands aside (dmr.c)
     radio_phy_tx(true, low_power);
     vTaskDelay(pdMS_TO_TICKS(TX_RF_SETUP_MS));
+    if (tx_shape) {
+        shape_begin();
+        p25_phy_tx_state = 2;
+        return 0;
+    }
     saved_tx_work_mode = *WORK_MODE;
     saved_tx_layer2 = *LAYER2_CONTROL;
     saved_tx_txrx = *LAYER2_TXRX_CTRL;
@@ -765,6 +872,14 @@ void p25_phy_tx_end(void)
         return;
     }
     txlog(0, 2);
+    if (shape_on) {
+        shape_end();
+        radio_phy_tx(false, false);
+        vTaskDelay(pdMS_TO_TICKS(TX_RF_SETUP_MS));
+        tx_active = false;
+        p25_phy_tx_state = 3;
+        return;
+    }
     *LAYER2_TXRX_CTRL = 0;
     // The physical layer reset again: else the modulator keeps its last output after the send, and the next signal
     // received (one call, whatever its length) came with every level a step up, +1 taken as +3 (~10 % of the symbols

@@ -32,7 +32,7 @@ void overlay_release(void) {}
 int p25_phy_tx_begin(bool low_power) { (void)low_power; return -1; }
 int p25_phy_tx_begin_at(bool low_power, uint32_t at) { (void)low_power; (void)at; return -1; }
 void p25_phy_tx_end(void) {}
-uint32_t p25_phy_tx_level(void) { return 0; }
+bool p25_phy_tx_sent(void) { return true; }
 void p25_phy_tx_pad(void) {}
 void p25_phy_tx_reset(void) {}
 volatile uint32_t p25_phy_tx_underrun;

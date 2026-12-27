@@ -49,9 +49,12 @@ extern int nxdn_rx_lp_hz;
 #define NXDN_CANDIDATES  3
 
 // LICH (TS 1-A 4.5.1.1): the RF channel type (bits 6-5), the functional channel (4-3), the option (2-1), the direction
-#define NXDN_LICH_RF(l)     (((l) >> 5) & 3)  // 2 RDCH (direct / conventional), 1 RTCH (trunked traffic)
+#define NXDN_LICH_RF(l)     (((l) >> 5) & 3)  // 2 RDCH (direct / conventional), 1 RTCH (trunked traffic), 0 RCCH
 #define NXDN_LICH_FUNC(l)   (((l) >> 3) & 3)  // 2 SACCH superframe, 0 SACCH non-superframe, 3 idle
 #define NXDN_LICH_OPTION(l) (((l) >> 1) & 3)  // 3 voice in both halves, 0 FACCH1 in both, 1 / 2 one each
+
+// a trunked system's control channel, sent by the repeater: a CAC with normal, idle or common data
+#define NXDN_LICH_IS_CAC(l) (((l) == 0x01) || ((l) == 0x03) || ((l) == 0x05))
 
 #define NXDN_MSG_VCALL   0x01
 #define NXDN_MSG_TX_REL  0x08
@@ -59,9 +62,10 @@ extern int nxdn_rx_lp_hz;
 typedef struct {
     uint8_t lich;         // 7 bits
     bool lich_ok;         // the parity
-    uint8_t sacch_sr;     // structure (bits 7-6: 3 the first of 4 .. 0 the last) and RAN (5-0)
+    uint8_t sacch_sr;     // structure (bits 7-6: 3 the first of 4 .. 0 the last) and RAN (5-0); the CAC's with cac_ok
     uint32_t sacch_data;  // 18 bits
     bool sacch_ok;        // CRC6
+    bool cac_ok;          // a control channel's frame: the CAC's CRC16; nothing else in it
     uint8_t halves;       // per half (bit 0 the first): 1 voice (two VCHs), else FACCH1 or nothing
     uint8_t facch_ok;     // per half: a FACCH1 with a good CRC12 in it
     uint8_t facch[2][10]; // its message

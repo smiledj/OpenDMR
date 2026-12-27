@@ -679,7 +679,8 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
         if (rs.dmr_running) {
             dmr_retune();
         }
-        trx_set_dmr();
+        trx_set_dmr((rs.channel.mode == CODEPLUG_MODE_DSTAR) ||
+                    ((rs.channel.mode == CODEPLUG_MODE_NXDN) && !codeplug_channel_nxdn96(&rs.channel)));
         modem_set_frequency_calibration(cal->valid, cal->osc_tune, cal->rx_adjust, factory_cal_mod_bias(rs.channel.tx_freq));
         receive_on();
         if (rs.dmr_running) {

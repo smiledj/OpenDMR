@@ -41,26 +41,32 @@
 
 typedef void (*dstar_demod_cb)(void *ctx, int bit);
 
-// A low-pass (3 kHz), then 4 samples a bit (4800 bit/s). Sample n's bit (above the running mean) goes into
-// register n % 4; a sync (the bit sync's end + the frame sync, or the data sync) within 2 bits on one of them gives
-// the bits' centre: of the 4 samples from the first match, the middle of those matching. Hunting: the sync's 24 bits
-// out, then one bit every 4 samples; each later sync moves the decisions to its centre.
-#define DSTAR_SPB     4  // samples a bit
+// A low-pass (3 kHz), then 4 samples a bit (4800 bit/s). Hunting: sample n's bit (above the running mean) goes into
+// register n % 4; a sync (the bit sync's end + the frame sync, or the data sync) within 2 bits on one of them is fitted:
+// its place, the gain and the DC. The sync's 24 bits out, then each bit read by interpolation, the time, gain and DC
+// following the signal. While it is a clean one, a later sync counts only where it is due, or without an error.
+#define DSTAR_SPB     4   // samples a bit
 #define DSTAR_LP_TAPS 21
+#define DSTAR_RING    256 // samples kept (a sync's fit goes back 100)
 typedef struct {
     int16_t hist[2 * DSTAR_LP_TAPS];
+    int16_t buf[DSTAR_RING];
     fsk4_fir lp;
-    int32_t dc;         // the filtered signal's running mean, Q11
+    fsk4_ring x;        // the filtered samples
+    int32_t mean;       // their running mean, Q11 (hunting's threshold)
     uint32_t reg[DSTAR_SPB]; // the phases' last 24 bits, the newest lowest
-    uint32_t n;         // samples so far
     bool locked;
-    uint32_t next;      // locked: the sample of the next decision
-    uint32_t last;      // the last decision's sample
-    uint32_t since_sync; // bits out since the last sync
-    bool judging;       // a sync seen at run_n0, judged 4 samples later
+    int32_t t;          // locked: the next bit's time (samples Q12)
+    int32_t g, dc;      // ... the bits at dc +- g (Q8)
+    int32_t noise;      // ... their squared distance from there against g's square, averaged (Q16)
+    int32_t last_v;     // ... the last bit's value
+    int32_t since_sync; // ... bits out since the last sync
+    int32_t to_sync;    // ... from it to the next one due
+    bool judging;       // a sync seen at run_n0, judged 5 samples later
     uint32_t run_n0;
     uint8_t run_kind;   // 1 the data sync, 2 the frame sync
     uint8_t run_mask;   // bit i: sample run_n0 + i matched it too
+    uint8_t run_wrong;  // the fewest bits wrong of them
     dstar_demod_cb cb;
     void *ctx;
     uint32_t syncs, lost, bits; // counters

@@ -12,7 +12,7 @@
 #include "ysf_core.h"
 #include "imbe.h"
 
-static const p25_demod_sync YSF_DEMOD_SYNC = {YSF_SYNC, YSF_SYNC_DIBITS, 17, 259}; // as ysf_radio.c
+static const p25_demod_sync YSF_DEMOD_SYNC = {YSF_SYNC, YSF_SYNC_DIBITS, 17, 259, 13}; // as ysf_radio.c
 static ysf_rx rx;
 static p25_demod dm;
 static FILE *out_bit, *out_dibits;

@@ -6,6 +6,8 @@ Coding (encoder side, the decoder runs it backwards):
   SACCH:  26 bits (SR 8 + 18) + CRC6  -> 36 -> 72 -> punctured to 60 (G2 of pairs 3 and 6 of each 6 erased),
           5 rows x 12 columns.
   FACCH1: 80 bits + CRC12 -> 96 -> 192 -> punctured to 144 (G2 of pair 1 of each 2 erased), 9 rows x 16 columns.
+  CAC (a trunked system's control channel, 4.5.1.1): 155 bits (SR 8 + 144 + 3 zeros) + CRC16 -> 175 -> 350 ->
+          punctured to 300 (G2 of pairs 2 and 6 of each 7 erased), 25 rows x 12 columns.
 Decoding: soft Viterbi on the symbols' bits (a punctured bit: no information).
 """
 
@@ -83,6 +85,8 @@ def crc(bits, width, poly):
 CRC6 = 0b100111            # x^6 + x^5 + x^2 + x + 1
 CRC12 = 0b100000001111     # x^12 + x^11 + x^3 + x^2 + x + 1
 
+CRC16 = 0x1021             # x^16 + x^12 + x^5 + 1
+
 
 def deinterleave(values, rows, cols):
     """received in columns of a rows x cols matrix written in rows -> the order written"""
@@ -112,6 +116,8 @@ def depuncture(values, keep):
 
 SACCH_KEEP = [1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0]   # G1, G2 of pairs 1 - 6: G2 of pairs 3 and 6 erased
 FACCH1_KEEP = [1, 0, 1, 1]                           # pairs 1 - 2: G2 of pair 1 erased
+
+CAC_KEEP = [1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1]  # pairs 1 - 7: G2 of pairs 2 and 6 erased
 
 
 def soft_bits(symbols):
@@ -208,6 +214,12 @@ def facch1_encode(message):
     """a message of up to 10 bytes -> 72 symbols"""
     m = bytes(message) + bytes(10 - len(message))
     return encode(bits_of(m), 12, CRC12, FACCH1_KEEP, 9, 16)
+
+
+def cac_encode(sr, data144):
+    """SR (8 bits) + 144 bits (layer 3) -> the 150 symbols of an outbound CAC"""
+    bits = [(sr >> (7 - i)) & 1 for i in range(8)] + list(data144) + [0, 0, 0]
+    return encode(bits, 16, CRC16, CAC_KEEP, 25, 12)
 
 
 def bits_of(data):

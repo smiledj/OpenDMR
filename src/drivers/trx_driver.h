@@ -50,7 +50,8 @@ typedef enum {
     TRX_BANDWIDTH_25,   // FM wide
     TRX_BANDWIDTH_12_5, // FM narrow, AM
     TRX_BANDWIDTH_6_25, // SSB
-    TRX_BANDWIDTH_DMR,  // the digital modes
+    TRX_BANDWIDTH_DIGITAL,        // DMR, P25, M17, YSF
+    TRX_BANDWIDTH_DIGITAL_NARROW, // D-STAR, NXDN48
 } trx_bandwidth_t;
 
 typedef struct {
