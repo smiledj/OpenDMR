@@ -153,7 +153,7 @@ py tools\release\make_release.py --publish    # 再建 GitHub Release（tag v<�
 | [rogerclarkmelbourne/DM32](https://github.com/rogerclarkmelbourne/DM32) | DM-32 Flash 备份 / 写入脚本（引导程序握手） |
 | [M7OCM/DM-32UV](https://github.com/M7OCM/DM-32UV) | 原厂 CPS 和各版本原厂固件存档（恢复原厂用） |
 | [infamy/DM32-Protocol-Spec](https://github.com/infamy/DM32-Protocol-Spec) | DM-32 写频串口协议 |
-| [gzalo/RadioFoundry](https://github.com/gzalo/RadioFoundry) | 另一个开源 DMR 固件，支持 DM-32UV |
+| [RadioFoundry/RadioFoundry](https://github.com/RadioFoundry/RadioFoundry) | 另一个开源 DMR 固件，支持 DM-32UV |
 
 ## 许可
 
