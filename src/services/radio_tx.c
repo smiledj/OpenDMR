@@ -128,6 +128,12 @@ uint16_t pa_drive(uint32_t frequency)
 
 static volatile bool fm_sending; // the FM carrier on, or about to be (radio_fm_tx_silent())
 
+// Transmitting on an SSB channel: the FM carrier it starts from and ends with must not be heard, no power for it
+static bool on_ssb(void)
+{
+    return (rs.channel.mode == CODEPLUG_MODE_USB) || (rs.channel.mode == CODEPLUG_MODE_LSB);
+}
+
 void transmit_on(void)
 {
     bool wide = is_wide();
@@ -148,8 +154,8 @@ void transmit_on(void)
     modem_fm_transmit(wide, settings.mic_gain_fm);
     gpio_output(PIN_MIC_MUT, true); // the mic to the FD6818 (low: to the modem, DMR)
     trx_transmit(wide);
-    gpio_output((tx >= UHF_FROM) ? PIN_PA_UHF : PIN_PA_VHF, true);
-    modem_pa_drive(pa_drive(tx));
+    gpio_output((tx >= UHF_FROM) ? PIN_PA_UHF : PIN_PA_VHF, !on_ssb()); // SSB: ssb_tx_start()
+    modem_pa_drive(on_ssb() ? 0 : pa_drive(tx));
     rs.is_transmitting = true;
     post_signal();
 }
@@ -186,6 +192,7 @@ void transmit_off(void)
    to FM as it was (transmit_off() does it too). From the cable task: a test, the radio task idles while FM is sent */
 
 static bool fm_baseband; // radio_fm_baseband()
+static bool ssb_by_tones; // ssb_tx_by_tones() at the start
 
 bool radio_ssb_test(const struct ssb_tx_test *test)
 {
@@ -195,10 +202,15 @@ bool radio_ssb_test(const struct ssb_tx_test *test)
         }
         ssb_tx_stop();
         modem_fm_ram_transmit(false);
-        trx_tx_baseband(false);
+        if (ssb_by_tones) {
+            trx_tx_tones(false);
+        } else {
+            trx_tx_baseband(false);
+        }
         gpio_output(PIN_MIC_MUT, true);
         trx_set_tx_tone(rs.channel.tx_tone);
-        if (rs.is_transmitting) {
+        if (rs.is_transmitting && !on_ssb()) {
+            gpio_output((rs.channel.tx_freq >= UHF_FROM) ? PIN_PA_UHF : PIN_PA_VHF, true);
             modem_pa_drive(pa_drive(rs.channel.tx_freq));
         }
         return true;
@@ -209,9 +221,15 @@ bool radio_ssb_test(const struct ssb_tx_test *test)
     ssb_tx_test_t run = *test;
     run.pa_pin = (rs.channel.tx_freq >= UHF_FROM) ? PIN_PA_UHF : PIN_PA_VHF;
     trx_set_tx_tone(CODEPLUG_CSS_NONE);
-    trx_tx_baseband(true);
+    ssb_by_tones = ssb_tx_by_tones(&run);
+    if (ssb_by_tones) {
+        modem_pa_drive(0); // the synthesizer starts again
+        trx_tx_tones(true);
+    } else {
+        trx_tx_baseband(true);
+    }
     gpio_output(PIN_MIC_MUT, false);
-    modem_fm_ram_transmit(true);
+    modem_fm_ram_transmit(true); // by the tones too: the mic comes in with it, its own output stays 0
     return ssb_tx_start(&run);
 }
 
@@ -499,7 +517,7 @@ static void tx_data_finished(void)
     post_signal();
 }
 
-// SSB (a test, ssb_tx.c): FM's transmit set up (the FD6818 demodulator as FM meanwhile), then the baseband's FM
+// SSB (ssb_tx.c): FM's transmit set up (the FD6818 demodulator as FM meanwhile), then the baseband's FM
 // path and the PA from the mic; back to the SSB demodulator after
 static void tx_ssb_start(void)
 {
@@ -540,13 +558,7 @@ static void tx_ssb_stop(void)
 }
 
 static const tx_backend_t TX_FM = {is_fm, tx_fm_start, tx_fm_stop, never, nothing};
-// SSB transmits only while the menu's SSB TX is on (ssb_tx_enabled, RAM only); off: refused as AM is
-static bool ssb_can_start(void)
-{
-    return ssb_tx_enabled != 0;
-}
-
-static const tx_backend_t TX_SSB = {ssb_can_start, tx_ssb_start, tx_ssb_stop, never, nothing};
+static const tx_backend_t TX_SSB = {always, tx_ssb_start, tx_ssb_stop, never, nothing};
 static const tx_backend_t TX_DMR = {always, tx_dmr_start, tx_dmr_stop, dmr_is_transmitting, tx_dmr_finished};
 static const tx_backend_t TX_P25 = {always, tx_p25_start, tx_p25_stop, p25_radio_transmitting, tx_digital_finished};
 static const tx_backend_t TX_NXDN = {always, tx_nxdn_start, tx_nxdn_stop, nxdn_radio_transmitting, tx_digital_finished};

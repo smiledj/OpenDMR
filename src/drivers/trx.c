@@ -315,6 +315,11 @@ void trx_tx_baseband(bool on)
     drv->tx_baseband(on);
 }
 
+void trx_tx_tones(bool on)
+{
+    drv->tx_tones(on);
+}
+
 void trx_ssb_baseband(void)
 {
     drv->ssb_baseband();

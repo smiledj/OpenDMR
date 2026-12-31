@@ -36,6 +36,8 @@
 #include "hw.h"
 #include "hal.h"
 #include "modem.h"
+#include "trx_spi.h"
+#include "util.h"
 #include "dmr_compat.h"
 #include "ssb_tx.h"
 #include "ssb_radio.h"
@@ -45,24 +47,33 @@
 // The baseband's own rate: the CPU and the baseband run off one crystal (measured 2026-12-05: 256 ticks every half for
 // 10 s), so each tick drives the PA for the sample the baseband plays. 8020 Hz with a resync at each half (before)
 // moved the envelope against the frequency by up to a sample, differently in each half
-#define TIMER_HZ    8000
+#define TIMER_HZ    8000 // with the envelope by the gain (ssb_tx_bias) twice that
 #define RATE_HZ     8000
 #define STEP_PER_HZ 536871 // 2^32 / RATE_HZ: a phase step of 1 Hz
 #define MAX_HZ_TOP  3900   // the limit's step stays an int32
 #define HALF        MODEM_FM_RAM_HALF
 #define SAMPLES     (2 * HALF)
+#define HALF_MS     (HALF * 1000 / RATE_HZ)
+#define TICK_AFTER  30 // us the ticks come after the baseband's own samples, or a tick sees the new half now late, now not
 
-volatile uint8_t ssb_tx_enabled; // off at every start (ssb_tx.h)
 volatile int16_t ssb_tx_env_delay = -25;
+volatile uint16_t ssb_tx_bias = 1800;
+volatile int16_t ssb_tx_gain_delay = -37;
+volatile uint16_t ssb_tx_gain_phase = 1;
+volatile uint16_t ssb_tx_tones = 1;
+volatile uint16_t ssb_tx_tones_late = 57; // 2.25 ms
+volatile uint16_t ssb_tx_tone_up = 744 * 16;
+volatile uint16_t ssb_tx_tone_down = 753 * 16;
+volatile uint32_t ssb_tx_step_us;
 volatile uint16_t ssb_tx_line_step = 376;  // tau 1.3 ms
 volatile uint16_t ssb_tx_line_gain = 2792; // 1 / 0.0917
 volatile uint16_t ssb_tx_gate = 1000;
-volatile uint16_t ssb_tx_freq_eq = 1;
+volatile uint16_t ssb_tx_freq_eq = 0;
 volatile uint16_t ssb_tx_eq_gain = 5520;  // 1 / (0.7355 + 0.2645 * 0.02482)
 volatile uint16_t ssb_tx_eq_fb = 8452;    // 0.2645 * (1 - 0.02482)
 volatile uint16_t ssb_tx_eq_alpha = 813;  // 1 - e^(-2 pi 32 / 8000)
 volatile uint16_t ssb_tx_unit_scale = 11334; // 0.7058 Hz a unit: one tone at 1000 Hz lands there (11373 put it at 1003)
-volatile uint16_t ssb_tx_max_hz = 3500;
+volatile uint16_t ssb_tx_max_hz = 3900;
 volatile uint16_t ssb_tx_mic_peak = 16384;
 volatile uint16_t ssb_tx_agc_max = 2048; // 8 times (64 brought the pauses' noise up to 25 times, 2026-12-06)
 volatile int32_t ssb_tx_mic_debug[8];
@@ -80,10 +91,114 @@ static const uint16_t PA_DAC[] = {0, 1100, 1204, 1400, 1600, 1800, 2000, 2200, 2
 #define GATE_OFF  0x8000 // env[]: the PA switch off for this sample (the drive is 12 bits)
 #define DRIVE     0x0FFF
 
+// The envelope by the FD6818's own gain (register 0x36: bits 5:3 and 2:0 the two stages), the PA bias fixed at
+// ssb_tx_bias. The PA is a closed loop: the bias DAC asks for an output and the PA turns itself up to it within
+// 0.2 - 4 ms, which undid every change of the gain. At 1800 with the low codes only it is at its end, so the output
+// follows the gain at once. Measured 2026-12-31 at 433.5 MHz (HackRF): each code's amplitude (Q15 of 2/5's) and the
+// phase it turns the carrier by (2^16 a turn), taken out of the phase sent. Codes with about one phase for an
+// amplitude; above 2/5 the loop works again. In RAM (.data): tools change it over the cable before a start
+#define REG_GAIN  0x36
+#define GAIN_PEAK 19660 // 60 %: near the top the PA's loop cuts the output for 90 us
+#define GAINS     13
+#define LEVELS    128 // gain_of, turn_of: by the amplitude's top 7 bits
+static uint8_t __attribute__((section(".data.ssb_gain"))) gain_code[GAINS] = {0, 1, 2, 3, 010, 4, 5, 6, 7, 015, 016, 024, 025};
+static uint16_t __attribute__((section(".data.ssb_gain"))) gain_amp[GAINS] = {1447, 1586, 1974, 4031, 5438, 7336, 9129, 11897, 15326, 18007, 23064, 25730, 32767};
+static int16_t __attribute__((section(".data.ssb_gain"))) gain_turn[GAINS] = {-30401, -27853, -20753, -14564, -16384, -10377, -8374, -6190, -3095, -2549, 728, 0, 3095};
+
+// The signal half a sample on, from four samples: around the band's middle (1350 Hz), where a plain interpolation
+// would lose the band's top. -1/16, 9/16, 9/16, -1/16 turned by 1350 Hz times the distance (Q15)
+#define MID_NEAR_RE 15902
+#define MID_NEAR_IM 9320
+#define MID_FAR_RE  40
+#define MID_FAR_IM  -2048
+
 // atan(2^-i), 2^32 a turn; in RAM (.data: never written, the compiler would put it in the flash), read by the
 // interrupt
 static int32_t __attribute__((section(".data.ssb_atan"))) atan_steps[16] = {536870912, 316933406, 167458907, 85004756, 42667331, 21354465, 10679838, 5340245,
                                  2670163,   1335087,   667544,    333772,   166886,   83443,    41722,    20861};
+
+// The frequency by the chip's tones (trx_tx_tones()), after the BT-9000's src/modes/ssb_tx.c: the analytic signal from
+// 8 kHz to the chip's own rate (FINE taps, PLACES places between two samples), each step the frequency that brings the phase where it
+// should be, within 4.5 kHz of the sideband's middle, then the nearest the tones' gains can make: what is missing is in
+// the next step's. The gain (envelope) follows ssb_tx_tones_late steps later, the frequency's way through the chip
+#define REG_TONES   0x70
+#define CLOCK_BLOCK 1 // the 1 ms timer's
+// The chip takes the gains 26 MHz / 1024 = 25390.625 times a second (measured 2026-12-31: a square wave's edges). A step
+// for each: at 32 kHz one of five was never sent and the phase jumped by up to 50 degrees
+#define STEP_IN     512 // samples in STEP_OUT steps: 8000 / 25390.625
+#define STEP_OUT    1625
+#define FINE        10
+#define PLACES      64
+#define PER_HZ      169155 // 2^32 / 25390.625: a phase step of 1 Hz
+#define MIDDLE_HZ   1500
+#define AROUND_HZ   4500
+#define LATE        128 // the ring of the gains to come
+#define TOO_SMALL   40  // no phase to follow below this
+static int16_t __attribute__((section(".data.ssb_fine"))) fine[PLACES][FINE] = {
+    {-104, 235, -363, 366, 32134, 835, -541, 307, -128, 26},
+    {-81, 164, -189, -87, 32104, 1320, -723, 381, -153, 31},
+    {-58, 95, -19, -523, 32048, 1820, -908, 456, -179, 36},
+    {-36, 28, 146, -943, 31965, 2334, -1095, 532, -205, 41},
+    {-15, -38, 307, -1345, 31857, 2862, -1286, 609, -231, 46},
+    {6, -101, 462, -1731, 31723, 3404, -1478, 687, -258, 52},
+    {25, -162, 612, -2098, 31564, 3960, -1672, 765, -285, 58},
+    {43, -220, 756, -2449, 31380, 4528, -1867, 844, -313, 64},
+    {61, -276, 894, -2781, 31171, 5108, -2063, 923, -340, 71},
+    {78, -330, 1027, -3095, 30938, 5699, -2259, 1001, -368, 77},
+    {94, -381, 1153, -3392, 30680, 6301, -2455, 1080, -396, 84},
+    {108, -430, 1273, -3670, 30399, 6913, -2651, 1158, -424, 90},
+    {122, -476, 1386, -3930, 30094, 7534, -2845, 1236, -451, 97},
+    {135, -519, 1493, -4173, 29766, 8164, -3038, 1312, -479, 104},
+    {147, -559, 1593, -4397, 29417, 8802, -3228, 1388, -506, 111},
+    {158, -597, 1687, -4604, 29045, 9447, -3416, 1462, -533, 118},
+    {168, -632, 1774, -4793, 28652, 10099, -3600, 1534, -559, 125},
+    {177, -664, 1854, -4964, 28238, 10756, -3781, 1605, -585, 132},
+    {185, -694, 1927, -5118, 27805, 11417, -3957, 1674, -610, 139},
+    {192, -721, 1993, -5254, 27352, 12083, -4128, 1740, -635, 146},
+    {198, -745, 2053, -5374, 26880, 12751, -4294, 1803, -658, 153},
+    {203, -766, 2106, -5477, 26391, 13422, -4454, 1864, -681, 159},
+    {208, -784, 2152, -5563, 25884, 14093, -4608, 1922, -702, 166},
+    {211, -800, 2191, -5634, 25361, 14766, -4754, 1977, -723, 172},
+    {214, -813, 2225, -5688, 24822, 15437, -4893, 2028, -742, 178},
+    {216, -824, 2251, -5727, 24268, 16107, -5023, 2075, -760, 184},
+    {217, -832, 2271, -5751, 23700, 16775, -5145, 2118, -776, 189},
+    {218, -838, 2285, -5760, 23119, 17439, -5257, 2157, -791, 194},
+    {217, -841, 2293, -5755, 22526, 18100, -5359, 2192, -804, 199},
+    {216, -842, 2295, -5737, 21921, 18755, -5451, 2222, -815, 203},
+    {215, -841, 2292, -5704, 21305, 19404, -5532, 2247, -825, 207},
+    {213, -838, 2282, -5659, 20680, 20046, -5602, 2267, -832, 210},
+    {210, -832, 2267, -5602, 20046, 20680, -5659, 2282, -838, 213},
+    {207, -825, 2247, -5532, 19404, 21305, -5704, 2292, -841, 215},
+    {203, -815, 2222, -5451, 18755, 21921, -5737, 2295, -842, 216},
+    {199, -804, 2192, -5359, 18100, 22526, -5755, 2293, -841, 217},
+    {194, -791, 2157, -5257, 17439, 23119, -5760, 2285, -838, 218},
+    {189, -776, 2118, -5145, 16775, 23700, -5751, 2271, -832, 217},
+    {184, -760, 2075, -5023, 16107, 24268, -5727, 2251, -824, 216},
+    {178, -742, 2028, -4893, 15437, 24822, -5688, 2225, -813, 214},
+    {172, -723, 1977, -4754, 14766, 25361, -5634, 2191, -800, 211},
+    {166, -702, 1922, -4608, 14093, 25884, -5563, 2152, -784, 208},
+    {159, -681, 1864, -4454, 13422, 26391, -5477, 2106, -766, 203},
+    {153, -658, 1803, -4294, 12751, 26880, -5374, 2053, -745, 198},
+    {146, -635, 1740, -4128, 12083, 27352, -5254, 1993, -721, 192},
+    {139, -610, 1674, -3957, 11417, 27805, -5118, 1927, -694, 185},
+    {132, -585, 1605, -3781, 10756, 28238, -4964, 1854, -664, 177},
+    {125, -559, 1534, -3600, 10099, 28652, -4793, 1774, -632, 168},
+    {118, -533, 1462, -3416, 9447, 29045, -4604, 1687, -597, 158},
+    {111, -506, 1388, -3228, 8802, 29417, -4397, 1593, -559, 147},
+    {104, -479, 1312, -3038, 8164, 29766, -4173, 1493, -519, 135},
+    {97, -451, 1236, -2845, 7534, 30094, -3930, 1386, -476, 122},
+    {90, -424, 1158, -2651, 6913, 30399, -3670, 1273, -430, 108},
+    {84, -396, 1080, -2455, 6301, 30680, -3392, 1153, -381, 94},
+    {77, -368, 1001, -2259, 5699, 30938, -3095, 1027, -330, 78},
+    {71, -340, 923, -2063, 5108, 31171, -2781, 894, -276, 61},
+    {64, -313, 844, -1867, 4528, 31380, -2449, 756, -220, 43},
+    {58, -285, 765, -1672, 3960, 31564, -2098, 612, -162, 25},
+    {52, -258, 687, -1478, 3404, 31723, -1731, 462, -101, 6},
+    {46, -231, 609, -1286, 2862, 31857, -1345, 307, -38, -15},
+    {41, -205, 532, -1095, 2334, 31965, -943, 146, 28, -36},
+    {36, -179, 456, -908, 1820, 32048, -523, -19, 95, -58},
+    {31, -153, 381, -723, 1320, 32104, -87, -189, 164, -81},
+    {26, -128, 307, -541, 835, 32134, 366, -363, 235, -104}};
 
 #define CORDIC_K_Q15 19898 // the CORDIC gain's inverse, 0.60725
 
@@ -93,8 +208,9 @@ static int32_t __attribute__((section(".data.ssb_atan"))) atan_steps[16] = {5368
 // tx_fir_re / im, the mic's: 400 - 2300 Hz (1000 Hz moved to 1350 Hz): the envelope's fastest changes slower for the
 // slow PA bias (measured 2026-12-06 with vowels: the opposite sideband about 4 dB lower than with 300 - 2700)
 #define FIR_TAPS   SSB_FIR_TAPS
-#define MIC_BLOCK  (WAV_BUFFER_SIZE / 2) // sound_mic_take(): 80 samples, 10 ms
+#define MIC_BLOCK  (WAV_BUFFER_SIZE / 2) // sound_mic_part(): 80 samples, 10 ms
 #define MIC_BLOCKS 4
+#define MIC_DROP   3 // blocks: the mic's DC needs 30 ms
 #define HP_POLE    32604 // the DC blocker, 0.995
 #define AGC_TOP    29000 // the envelope the AGC holds the peaks at
 #define AGC_MIN    16 // Q8
@@ -161,7 +277,8 @@ static struct {
     bool wave;
     uint8_t wave_a_at;
     uint8_t wave_b_at;
-    bool mic_primed;                 // three blocks waited for, the first dropped, then the samples (the jitter)
+    bool mic_primed;                 // MIC_DROP blocks dropped, two more waited for (the jitter), then the samples
+    uint8_t mic_drop;                // still to drop
     uint8_t mic_head;
     uint8_t mic_count;
     uint8_t fir_at;
@@ -171,9 +288,42 @@ static struct {
     int32_t agc;                     // Q16 (Q8 used)
     uint16_t mic_seen;               // samples since the start, up to MIC_SKIP
     int16_t mic_buf[MIC_BLOCKS][MIC_BLOCK];
+    int32_t level_peak;              // Q8
+    int32_t quiet_level;             // Q8, bias_follow()
+    int32_t bias;                    // now
+    int32_t fade;                    // samples since the mic is steady, up to FADE_IN
+    int32_t fir_re;                  // between mic_in() and mic_analytic()
     int16_t fir_line[2 * FIR_TAPS];  // twice: fir_line[fir_at + k] is the sample k before the last
     uint16_t env[SAMPLES];           // the PA drive of each TX RAM sample (GATE_OFF: the PA switch off)
     uint16_t dac_of[DAC_STEPS + 1];  // the PA drive at amplitude i * 1024
+    bool by_gain;                    // the envelope by the gain; env[]: the code at the sample, half a sample on << 8
+    bool odd;                        // the tick between two samples
+    uint8_t code;                    // the gain now
+    uint16_t gain_before;            // register 0x36 as found, put back at the stop
+    uint16_t gain_base;              // its other bits
+    int32_t past_x[4];               // the last four samples, the newest first
+    int32_t past_y[4];
+    bool by_tones;
+    uint16_t place;                  // of STEP_OUT: how far on from a sample to the next
+    uint8_t since;                   // steps since the last sample came in
+    uint32_t ticks_rest;             // of a step's timer counts, 1 / STEP_OUT
+    uint8_t late_at;
+    uint16_t tones_word;             // the next step's 0x70
+    uint32_t clock_last;             // the time of the last step's start
+    int32_t step_ticks;              // a step, in the timers' counts
+    uint32_t ticks_part;             // and the rest, 1 / 65536
+    int32_t step_on_air;             // the phase the step on the air makes in that time, the next one
+    int32_t step_next;
+    int32_t middle;                  // Hz
+    int32_t up_unit;                 // a tone's 1/32 at gain 0, phase a step
+    int32_t down_unit;
+    int32_t next_x;
+    int32_t next_y;
+    int32_t fine_x[FINE];            // the last samples, the newest last
+    int32_t fine_y[FINE];
+    uint8_t late[LATE];
+    uint8_t gain_of[LEVELS];
+    int16_t turn_of[LEVELS];
 } s;
 
 // cos and sin of a phase, Q15
@@ -241,18 +391,29 @@ static void RAM_CODE cordic_vector(int32_t x, int32_t y, uint32_t *phase, int32_
     *magnitude = x;
 }
 
+// A few samples more from the modem, or a step gets too long
+static void RAM_CODE mic_fetch(void)
+{
+    if ((s.mic_count < MIC_BLOCKS) && sound_mic_part(s.mic_buf[(s.mic_head + s.mic_count) % MIC_BLOCKS])) {
+        s.mic_count++;
+    }
+}
+
 // The next mic sample; 0 while the capture is behind (counted)
 static int32_t RAM_CODE mic_next(void)
 {
-    if ((s.mic_count < MIC_BLOCKS) && sound_mic_take(s.mic_buf[(s.mic_head + s.mic_count) % MIC_BLOCKS])) {
-        s.mic_count++;
+    if (!s.by_tones) {
+        mic_fetch();
     }
     if (!s.mic_primed) {
-        if (s.mic_count < 3) {
+        if ((s.mic_drop > 0) && (s.mic_count > 0)) { // the capture's start: a bang nearly as large as the ADC goes
+            s.mic_head = (uint8_t)((s.mic_head + 1) % MIC_BLOCKS);
+            s.mic_count--;
+            s.mic_drop--;
+        }
+        if ((s.mic_drop > 0) || (s.mic_count < 2)) {
             return 0;
         }
-        s.mic_head = (uint8_t)((s.mic_head + 1) % MIC_BLOCKS); // the first block dropped (the capture's start)
-        s.mic_count--;
         s.mic_primed = true;
         s.mic_at = 0;
         s.hp_in = s.mic_buf[s.mic_head][0]; // the DC blocker starts on the mic's DC: no step on the air
@@ -271,8 +432,9 @@ static int32_t RAM_CODE mic_next(void)
     return v;
 }
 
-// The mic's analytic signal (Q15, the AGC's gain in)
-static void RAM_CODE mic_analytic(int32_t *x, int32_t *y)
+// The mic's analytic signal (Q15, the AGC's gain in), in two halves of about the same length: mic_in() the next sample
+// and the real part, mic_analytic() the other and both out
+static void RAM_CODE mic_in(void)
 {
     int32_t in;
     if (s.wave) {
@@ -313,14 +475,99 @@ static void RAM_CODE mic_analytic(int32_t *x, int32_t *y)
     s.fir_at = (uint8_t)((s.fir_at == 0) ? (FIR_TAPS - 1) : (s.fir_at - 1));
     s.fir_line[s.fir_at] = s.fir_line[s.fir_at + FIR_TAPS] = (int16_t)(hp >> 1);
     const int16_t *line = &s.fir_line[s.fir_at];
+    const int16_t *taps = s.by_gain ? ssb_fir_re : tx_fir_re; // the narrow one is for the slow PA bias
     int32_t re = 0;
+    for (int k = 0; k < FIR_TAPS; k++) {
+        re += taps[k] * line[k];
+    }
+    s.fir_re = re;
+}
+
+// The mic's gain (Q8), as an SSB rig's ALC: fixed (LEVEL_TOP / LEVEL_FIXED, 2.25; the mic gain setting is before it), only
+// turned down for what would go over LEVEL_TOP, in less than a ms, and back in 1 s. Nothing quiet is turned up: that
+// lifted the breath and the consonants after a pause over the vowels, the mic's noise by 10 dB in the first second, and
+// the receiver's own sound in the mic, an echo (2026-12-31). FADE_IN: the key's own click, for 50 ms in the mic
+#define LEVEL_TOP   27000
+#define LEVEL_FIXED 12000
+#define FADE_IN     1024 // samples, 128 ms
+#define LEVEL_FALL  13 // 1/8192 a sample, 1 s
+// Under the gain's lowest step (23 dB under the peaks) the output goes on down with the sound by the PA's bias, its low
+// end, where the output is what the bias asks for: at 1050, 1075 .. 1175 the lowest step sends 0.04, 0.08, 0.21, 0.39,
+// 0.62, 0.93 of what it does at 1800, under 1050 nothing (HackRF, 433.5 MHz, 2026-12-31). Not 1300 - 1700: less there
+// too, but by two ways that cancel, at a bias that moves (a buzz after the key). Up at once (the sound comes 2 ms later,
+// as long as the PA needs), down in about 60 ms: no switching to be heard. The mic is
+// never shut: a quiet room is sent as quiet as it is, as other SSB rigs do
+#define BIAS_NONE   1000
+#define BIAS_LOW    1050
+#define BIAS_STEP   25
+#define BIAS_POINTS 6
+#define QUIET_FALL  9 // 1/512 a sample
+static void RAM_CODE bias_follow(int32_t level) // the magnitude to send, Q15
+{
+    static const uint8_t __attribute__((section(".data.ssb_bias"))) part[BIAS_POINTS] = {10, 20, 54, 100, 159, 238}; // Q8
+    int32_t more = (level << 8) - s.quiet_level;
+    s.quiet_level += (more > 0) ? more : (more >> QUIET_FALL);
+    int32_t of = (((s.quiet_level >> 8) * s.peak) >> 15) * 256 / gain_amp[0]; // of the lowest step's, Q8
+    int32_t bias = ssb_tx_bias;
+    if (of < part[0]) {
+        bias = BIAS_NONE + ((BIAS_LOW - BIAS_NONE) * of) / part[0];
+    } else if (of < part[BIAS_POINTS - 1]) {
+        int k = 0;
+        while (of >= part[k + 1]) {
+            k++;
+        }
+        bias = BIAS_LOW + BIAS_STEP * k + (BIAS_STEP * (of - part[k])) / (part[k + 1] - part[k]);
+    }
+    if (bias != s.bias) {
+        s.bias = bias;
+        modem_pa_drive_now((uint16_t)bias);
+    }
+}
+
+static int32_t RAM_CODE level_gain(int32_t re, int32_t im)
+{
+    int32_t a = (re < 0) ? -re : re;
+    int32_t b = (im < 0) ? -im : im;
+    int32_t size = (a > b) ? (a + ((3 * b) >> 3)) : (b + ((3 * a) >> 3)); // to 7 %
+    int32_t more = (size << 8) - s.level_peak;                           // Q8
+    s.level_peak += (more > 0) ? (more >> 2) : (more >> LEVEL_FALL);
+    int32_t peak = s.level_peak >> 8;
+    int32_t gain = (LEVEL_TOP << 8) / ((peak > LEVEL_FIXED) ? peak : LEVEL_FIXED);
+    if (s.fade < FADE_IN) {
+        if (s.mic_primed || s.wave) {
+            s.fade++;
+        }
+        gain = (gain * ((s.fade * s.fade) >> 10)) >> 10;
+    }
+    int32_t sent = (size * gain) >> 8;
+    bias_follow((sent > 32767) ? 32767 : sent);
+    if (s.mic_seen >= MIC_SKIP) {
+        if (gain < ssb_tx_mic_debug[1]) {
+            ssb_tx_mic_debug[1] = gain;
+        }
+        if (gain > ssb_tx_mic_debug[2]) {
+            ssb_tx_mic_debug[2] = gain;
+        }
+    }
+    return gain;
+}
+
+static void RAM_CODE mic_analytic(int32_t *x, int32_t *y)
+{
+    const int16_t *line = &s.fir_line[s.fir_at];
+    const int16_t *taps = s.by_gain ? ssb_fir_im : tx_fir_im;
+    int32_t re = s.fir_re;
     int32_t im = 0;
     for (int k = 0; k < FIR_TAPS; k++) {
-        re += tx_fir_re[k] * line[k];
-        im += tx_fir_im[k] * line[k];
+        im += taps[k] * line[k];
     }
-    re = ((re >> 14) * (s.agc >> 8)) >> 8;
-    im = ((im >> 14) * (s.agc >> 8)) >> 8;
+    re >>= 14;
+    im >>= 14;
+    if (s.by_gain) {
+        s.agc = level_gain(re, im) << 8;
+    }
+    re = (re * (s.agc >> 8)) >> 8;
+    im = (im * (s.agc >> 8)) >> 8;
     *x = (re > 32767) ? 32767 : ((re < -32767) ? -32767 : re);
     *y = (im > 32767) ? 32767 : ((im < -32767) ? -32767 : im);
 }
@@ -347,6 +594,42 @@ static void RAM_CODE agc_update(int32_t m)
     if (gain > ssb_tx_mic_debug[2]) {
         ssb_tx_mic_debug[2] = gain;
     }
+}
+
+// The analytic signal's next sample (Q15), 8 kHz; from the mic: after mic_in()
+static void RAM_CODE source(int32_t *x, int32_t *y)
+{
+    if (s.mic) {
+        mic_analytic(x, y);
+    } else {
+        s.phase1 += s.step1;
+        cordic_rotate(s.phase1, x, y);
+    }
+    if (!s.mic && s.two) {
+        int32_t x2;
+        int32_t y2;
+        s.phase2 += s.step2;
+        cordic_rotate(s.phase2, &x2, &y2);
+        *x = (*x + x2) >> 1;
+        *y = (*y + y2) >> 1;
+    }
+}
+
+// The magnitude half a sample after past[2]
+static int32_t RAM_CODE magnitude_half_on(void)
+{
+    const int32_t *x = s.past_x;
+    const int32_t *y = s.past_y;
+    // past[2] and past[3] are before it (turned on), past[1] and past[0] after it (turned back)
+    int32_t re = ((x[2] + x[1]) >> 1) * (MID_NEAR_RE >> 1) - ((y[2] - y[1]) >> 1) * (MID_NEAR_IM >> 1) +
+                 ((x[3] + x[0]) >> 1) * (MID_FAR_RE >> 1) - ((y[3] - y[0]) >> 1) * (MID_FAR_IM >> 1);
+    int32_t im = ((y[2] + y[1]) >> 1) * (MID_NEAR_RE >> 1) + ((x[2] - x[1]) >> 1) * (MID_NEAR_IM >> 1) +
+                 ((y[3] + y[0]) >> 1) * (MID_FAR_RE >> 1) + ((x[3] - x[0]) >> 1) * (MID_FAR_IM >> 1);
+    uint32_t phase;
+    int32_t magnitude;
+    cordic_vector(re, im, &phase, &magnitude);          // Q28
+    int32_t m = ((magnitude >> 13) * CORDIC_K_Q15) >> 15;
+    return (m > 32767) ? 32767 : m;
 }
 
 // The next sample: its TX RAM value (the frequency), its PA drive
@@ -376,18 +659,20 @@ static int16_t RAM_CODE next_sample(uint16_t *drive)
     }
 
     if (s.mic) {
-        mic_analytic(&x, &y);
-    } else {
-        s.phase1 += s.step1;
-        cordic_rotate(s.phase1, &x, &y);
+        mic_in();
     }
-    if (!s.mic && s.two) {
-        int32_t x2;
-        int32_t y2;
-        s.phase2 += s.step2;
-        cordic_rotate(s.phase2, &x2, &y2);
-        x = (x + x2) >> 1;
-        y = (y + y2) >> 1;
+    source(&x, &y);
+    int32_t half_on = 0;
+    if (s.by_gain) { // two samples later: half a sample on takes one more on each side
+        for (int k = 3; k > 0; k--) {
+            s.past_x[k] = s.past_x[k - 1];
+            s.past_y[k] = s.past_y[k - 1];
+        }
+        s.past_x[0] = x;
+        s.past_y[0] = y;
+        half_on = magnitude_half_on();
+        x = s.past_x[2];
+        y = s.past_y[2];
     }
     if (s.lsb) {
         y = -y;
@@ -400,8 +685,17 @@ static int16_t RAM_CODE next_sample(uint16_t *drive)
     if (m > 32767) {
         m = 32767;
     }
-    if (s.mic) {
+    if (s.mic && !s.by_gain) {
         agc_update(m);
+    }
+
+    if (s.by_gain) {
+        uint32_t now = ((uint32_t)m * s.peak) >> 23;
+        uint32_t next = ((uint32_t)half_on * s.peak) >> 23;
+        *drive = (uint16_t)(s.gain_of[now] | (s.gain_of[next] << 8));
+        if (ssb_tx_gain_phase) {
+            phase -= (uint32_t)s.turn_of[now] << 16;
+        }
     }
 
     uint32_t top = ssb_tx_max_hz;
@@ -420,6 +714,9 @@ static int16_t RAM_CODE next_sample(uint16_t *drive)
         value = u >> 4;
     }
 
+    if (s.by_gain) {
+        return (int16_t)((value > 32767) ? 32767 : ((value < -32768) ? -32768 : value));
+    }
     uint32_t amplitude = ((uint32_t)m * s.peak) >> 15;
     uint32_t i = amplitude >> 10;
     int32_t lower = s.dac_of[i];
@@ -430,11 +727,163 @@ static int16_t RAM_CODE next_sample(uint16_t *drive)
     return (int16_t)((value > 32767) ? 32767 : ((value < -32768) ? -32768 : value));
 }
 
+// One more sample into the half the CPU may write
+static void RAM_CODE write_next(void)
+{
+    if (s.last_half < 0) {
+        return;
+    }
+    if (s.write_pos >= HALF) {
+        ssb_tx_stats[3]++;
+        return;
+    }
+    uint16_t drive;
+    int16_t value = next_sample(&drive);
+    uint32_t at = (uint32_t)(s.write_half * HALF + s.write_pos);
+    modem_fm_ram_put(at, value);
+    s.env[at] = drive;
+    s.write_pos++;
+}
+
+// The gain of the half sample the baseband plays now; the interrupt's first thing, so it never trembles
+static void RAM_CODE gain_now(void)
+{
+    // between two samples (odd) play_pos is on the next one already
+    int at = (2 * (s.play_half * HALF + s.play_pos) - (s.odd ? 1 : 0) + ssb_tx_gain_delay) & (2 * SAMPLES - 1);
+    uint16_t two = s.env[at >> 1];
+    uint8_t code = (uint8_t)((at & 1) ? (two >> 8) : two);
+    if (code != s.code) {
+        trx_spi_write(REG_GAIN, (uint16_t)(s.gain_base | code));
+        s.code = code;
+    }
+}
+
+// A tone's gain for a phase step of value (from the tone alone, at least its unit times 32), and what it makes
+static int32_t RAM_CODE tone_gain(int32_t value, int32_t unit, int32_t *made)
+{
+    int e = 0;
+    while ((e < 3) && (value >= (unit << (6 + e)))) {
+        e++;
+    }
+    int32_t each = unit << e;
+    int32_t n = (value + (each >> 1)) / each; // 32 .. 64
+    n = CLAMP(n, 32, 63);
+    *made = n * each;
+    return (e << 5) + n - 32;
+}
+
+// One of the chip's steps: the gains made ready the last time out first, so they never tremble, then the next ones
+static void RAM_CODE step_tones(void)
+{
+    uint8_t code = s.late[(s.late_at - ssb_tx_tones_late) & (LATE - 1)];
+    // Other interrupts make this one late now and then: how long the last step really was, its phase put right. The
+    // 1 ms timer as the clock (it counts down)
+    uint32_t now = TIMER_CURRENT(CLOCK_BLOCK);
+    int32_t took = (int32_t)(s.clock_last - now);
+    trx_spi_write_quick(REG_TONES, s.tones_word);
+    if (took < 0) {
+        took += (int32_t)TIMER_LOADCOUNT(CLOCK_BLOCK) + 1;
+    }
+    s.clock_last = now;
+    if (took > (s.step_ticks + (s.step_ticks >> 1))) { // the chip took the last one again
+        s.sent += (uint32_t)(s.step_on_air * ((took + (s.step_ticks >> 1)) / s.step_ticks - 1));
+        ssb_tx_stats[3]++;
+    }
+    s.ticks_rest += s.ticks_part; // the timer's next length: a step isn't a whole number of its counts
+    uint32_t more = s.ticks_rest >> 16;
+    s.ticks_rest &= 0xFFFF;
+    TIMER_LOADCOUNT(TIMER_BLOCK) = (uint32_t)s.step_ticks + more - 1;
+    s.step_on_air = s.step_next;
+    if (code != s.code) {
+        s.code = code;
+        trx_spi_write_quick(REG_GAIN, (uint16_t)(s.gain_base | code));
+    }
+
+    if (s.since == 0) {
+        for (int i = 0; i < (FINE - 1); i++) {
+            s.fine_x[i] = s.fine_x[i + 1];
+            s.fine_y[i] = s.fine_y[i + 1];
+        }
+        s.fine_x[FINE - 1] = s.next_x;
+        s.fine_y[FINE - 1] = s.next_y;
+        if (s.mic) {
+            mic_fetch();
+        }
+    } else if ((s.since == 1) && s.mic) { // the next sample over the steps between, or one step gets too long
+        mic_in();
+    } else if (s.since == 2) {
+        source(&s.next_x, &s.next_y);
+    }
+    int32_t re = 0;
+    int32_t im = 0;
+    const int16_t *taps = fine[((uint32_t)s.place * PLACES) / STEP_OUT];
+    for (int i = 0; i < FINE; i++) {
+        re += (s.fine_x[i] * taps[i]) >> 2;
+        im += (s.fine_y[i] * taps[i]) >> 2;
+    }
+    s.since++;
+    s.place += STEP_IN;
+    if (s.place >= STEP_OUT) {
+        s.place -= STEP_OUT;
+        s.since = 0;
+    }
+    if (s.lsb) {
+        im = -im;
+    }
+    uint32_t phase;
+    int32_t magnitude;
+    cordic_vector(re, im, &phase, &magnitude); // Q28
+    int32_t m = ((magnitude >> 13) * CORDIC_K_Q15) >> 15;
+    m = (m > 32767) ? 32767 : m;
+    uint32_t level = ((uint32_t)m * s.peak) >> 23;
+    s.late_at = (uint8_t)((s.late_at + 1) & (LATE - 1));
+    s.late[s.late_at] = s.gain_of[level];
+    if (ssb_tx_gain_phase) {
+        phase -= (uint32_t)s.turn_of[level] << 16;
+    }
+
+    int32_t want = (m < TOO_SMALL) ? (s.middle * PER_HZ) : (int32_t)(phase - s.sent);
+    int32_t least = (s.middle - AROUND_HZ) * PER_HZ;
+    int32_t most = (s.middle + AROUND_HZ) * PER_HZ;
+    want = CLAMP(want, least, most);
+    int32_t made;
+    int32_t rest_up = s.up_unit << 5;
+    int32_t rest_down = s.down_unit << 5;
+    if (want > (rest_up - rest_down)) {
+        s.tones_word = (uint16_t)(0x8080 | (tone_gain(want + rest_down, s.up_unit, &made) << 8));
+        s.step_next = made - rest_down;
+    } else {
+        s.tones_word = (uint16_t)(0x8080 | tone_gain(rest_up - want, s.down_unit, &made));
+        s.step_next = rest_up - made;
+    }
+    s.sent += (uint32_t)s.step_next;
+}
+
 static void RAM_CODE tick(void)
 {
     (void)TIMER_EOI(TIMER_BLOCK);
     if (!s.running) {
         return;
+    }
+    if (s.by_tones) {
+        step_tones();
+        ssb_tx_stats[0]++;
+        uint32_t took = TIMER_LOADCOUNT(TIMER_BLOCK) - TIMER_CURRENT(TIMER_BLOCK); // since the timer's end, the way in too
+        if (took > ssb_tx_step_us) {
+            ssb_tx_step_us = took;
+        }
+        ssb_tx_stats[1] += took;
+        if (TIMER_INTSTAT(TIMER_BLOCK) & 1) { // the next is due already
+            ssb_tx_stats[2]++;
+        }
+        return;
+    }
+    if (s.by_gain) {
+        gain_now();
+        s.odd = !s.odd;
+        if (!s.odd) {
+            return;
+        }
     }
     ssb_tx_stats[0]++;
 
@@ -453,6 +902,13 @@ static void RAM_CODE tick(void)
         s.play_pos = 0;
     }
 
+    if (s.by_gain) {
+        if (s.play_pos < HALF) { // up to the other half's first, until FM_ADDR_SW says so
+            s.play_pos++;
+        }
+        write_next();
+        return;
+    }
     int at_env = (s.play_half * HALF + s.play_pos + ssb_tx_env_delay) & (SAMPLES - 1);
     int32_t pa = s.env[at_env] & DRIVE;
     int32_t step = ssb_tx_line_step;
@@ -476,19 +932,7 @@ static void RAM_CODE tick(void)
         s.play_pos++;
     }
 
-    if (s.last_half < 0) {
-        return;
-    }
-    if (s.write_pos >= HALF) {
-        ssb_tx_stats[3]++;
-        return;
-    }
-    uint16_t drive;
-    int16_t value = next_sample(&drive);
-    uint32_t at = (uint32_t)(s.write_half * HALF + s.write_pos);
-    modem_fm_ram_put(at, value);
-    s.env[at] = drive;
-    s.write_pos++;
+    write_next();
 }
 
 // The PA curve inverted: the drive at every 1024 of the amplitude
@@ -503,6 +947,49 @@ static void make_dac_of(void)
         s.dac_of[i] = (uint16_t)(PA_DAC[k] + ((uint32_t)(PA_DAC[k + 1] - PA_DAC[k]) * (a - PA_AMP[k])) /
                                                  (uint32_t)(PA_AMP[k + 1] - PA_AMP[k]));
     }
+}
+
+// The gain table by the amplitude: the nearest code, the phase between the two around it
+static void make_gain_of(void)
+{
+    for (int i = 0; i < LEVELS; i++) {
+        int32_t a = i * 256 + 128;
+        int k = 0;
+        while ((k < (GAINS - 2)) && (a > gain_amp[k + 1])) {
+            k++;
+        }
+        int32_t from = gain_amp[k];
+        int32_t span = gain_amp[k + 1] - from;
+        int32_t part = CLAMP(a - from, 0, span);
+        s.gain_of[i] = gain_code[(2 * part > span) ? (k + 1) : k];
+        s.turn_of[i] = (int16_t)(gain_turn[k] + ((gain_turn[k + 1] - gain_turn[k]) * part) / span);
+    }
+}
+
+// Waits until the baseband has just turned to its other half (every 32 ms), to a few us, and leaves the interrupts off
+// (returned: irq_restore()'s): one now would delay the timer's start
+static uint32_t wait_half(void)
+{
+    int from = modem_fm_ram_cpu_half();
+    int ms = 0;
+    while (modem_fm_ram_cpu_half() == from) { // roughly
+        if (++ms > 2 * HALF_MS) {
+            return irq_save(); // it doesn't run
+        }
+        delay_ms(1);
+    }
+    from = modem_fm_ram_cpu_half();
+    delay_ms(HALF_MS - 3);
+    uint32_t psr = irq_save(); // the last ms or two to the point
+    for (uint32_t i = 0; (i < 100000) && (modem_fm_ram_cpu_half() == from); i++) {
+    }
+    delay_us(TICK_AFTER);
+    return psr;
+}
+
+bool ssb_tx_by_tones(const ssb_tx_test_t *test)
+{
+    return (ssb_tx_tones != 0) && (ssb_tx_bias != 0) && (test->env_hi == 0);
 }
 
 bool ssb_tx_start(const ssb_tx_test_t *test)
@@ -520,18 +1007,28 @@ bool ssb_tx_start(const ssb_tx_test_t *test)
     s.fm_amp = test->fm_amp;
     s.pa_pin = test->pa_pin;
     s.gated = false;
+    s.by_gain = (ssb_tx_bias != 0) && (test->env_hi == 0); // the PA and FM path tests set the bias themselves
+    if (s.by_gain && test->mic && !test->wave) {
+        s.peak = GAIN_PEAK;
+    }
     s.mic = test->mic;
     s.wave = test->wave;
     s.wave_a_at = 0;
     s.wave_b_at = 0;
     s.mic_primed = false;
+    s.mic_drop = MIC_DROP;
     s.mic_head = 0;
     s.mic_count = 0;
+    sound_mic_by_parts(true);
     s.mic_at = 0;
     s.fir_at = 0;
     s.hp_in = 0;
     s.hp_out = 0;
-    if (s.agc == 0) { // the AGC goes on from the last transmission; the first starts at 16 times
+    s.level_peak = LEVEL_FIXED << 8;
+    s.quiet_level = 0;
+    s.fade = 0;
+    s.bias = 0;
+    if ((s.agc == 0) || s.by_gain) { // the AGC goes on from the last transmission; the first starts at 16 times
         s.agc = 4096 << 8;
     }
     s.mic_seen = 0;
@@ -560,11 +1057,56 @@ bool ssb_tx_start(const ssb_tx_test_t *test)
         ssb_tx_stats[i] = 0;
     }
 
+    if (s.by_gain) {
+        make_gain_of();
+        for (int i = 0; i < SAMPLES; i++) {
+            s.env[i] = (uint16_t)(gain_code[0] | (gain_code[0] << 8));
+        }
+        for (int i = 0; i < 4; i++) {
+            s.past_x[i] = 0;
+            s.past_y[i] = 0;
+        }
+        s.odd = false;
+        s.by_tones = ssb_tx_by_tones(test);
+        s.place = 0;
+        s.since = 0;
+        s.ticks_rest = 0;
+        s.next_x = 0;
+        s.next_y = 0;
+        s.late_at = 0;
+        s.tones_word = 0x8080;
+        s.middle = s.lsb ? -MIDDLE_HZ : MIDDLE_HZ;
+        s.up_unit = ((int32_t)ssb_tx_tone_up * PER_HZ) >> 9;
+        s.down_unit = ((int32_t)ssb_tx_tone_down * PER_HZ) >> 9;
+        for (int i = 0; i < FINE; i++) {
+            s.fine_x[i] = 0;
+            s.fine_y[i] = 0;
+        }
+        for (int i = 0; i < LATE; i++) {
+            s.late[i] = gain_code[0];
+        }
+        ssb_tx_step_us = 0;
+        s.step_ticks = (int32_t)(((uint64_t)clock_apb_hz * 8) / 203125);
+        s.ticks_part = (uint32_t)((((uint64_t)clock_apb_hz * 8) % 203125) * 65536 / 203125);
+        s.step_on_air = 0;
+        s.step_next = 0;
+        s.clock_last = TIMER_CURRENT(CLOCK_BLOCK);
+        s.gain_before = trx_spi_read(REG_GAIN);
+        s.gain_base = s.gain_before & 0xFFC0;
+        s.code = gain_code[0];
+        trx_spi_write(REG_GAIN, (uint16_t)(s.gain_base | s.code));
+        modem_pa_drive(test->mic ? BIAS_NONE : ssb_tx_bias); // the mic: bias_follow()
+    }
+
+    gpio_output(s.pa_pin, true); // off until here on an SSB channel: at the full gain it clicked
+
     irq_register(IRQ_TIMER4, tick);
     TIMER_CONTROL(TIMER_BLOCK) = 0x02; // reload mode
-    TIMER_LOADCOUNT(TIMER_BLOCK) = clock_apb_hz / TIMER_HZ - 1; // the timer counts LOADCOUNT + 1
+    TIMER_LOADCOUNT(TIMER_BLOCK) = (s.by_tones ? (uint32_t)s.step_ticks : (clock_apb_hz / (s.by_gain ? (2 * TIMER_HZ) : TIMER_HZ))) - 1; // the timer counts LOADCOUNT + 1
+    uint32_t psr = s.by_tones ? irq_save() : wait_half(); // the tones don't need the baseband
     s.running = true;
     TIMER_CONTROL(TIMER_BLOCK) |= 0x01;
+    irq_restore(psr);
     return true;
 }
 
@@ -572,7 +1114,15 @@ void ssb_tx_stop(void)
 {
     TIMER_CONTROL(TIMER_BLOCK) = 0;
     s.running = false;
+    sound_mic_by_parts(false);
     modem_pa_drive(0);
+    if (s.by_gain) { // the chip keeps it: FM and the digital modes need it as it was. The PA off first, or a click
+        gpio_output(s.pa_pin, false);
+        delay_ms(1);
+        trx_spi_write(REG_GAIN, s.gain_before);
+        s.by_gain = false;
+        s.by_tones = false;
+    }
     if (s.gated) {
         gpio_output(s.pa_pin, true);
         s.gated = false;

@@ -524,7 +524,6 @@
     "TEXT_SMS_NEED_CALLSIGN": "Enter the callsign to send to",
     "TEXT_SMS_FORMAT": "DMR SMS format",
     "TEXT_P25_HANG": "P25 VC hang",
-    "TEXT_SSB_TX": "SSB TX",
     "TEXT_SMS_HYTERA": "Hytera",
     "TEXT_SMS_MOTOROLA": "Motorola",
     "TEXT_SMS_DMR": "DMR",

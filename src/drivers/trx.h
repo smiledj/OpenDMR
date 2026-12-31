@@ -94,6 +94,7 @@ void trx_tx_tail(bool dcs, bool phase_shift); // the tail: DCS 134.4 Hz; CTCSS s
 void trx_tx_tail_end(void);                   // after the transmission
 void trx_tx_fsk(const uint8_t *data, uint32_t length, bool wide); // FFSK 1200 / 1800 Hz (MDC1200), waits till sent
 void trx_tx_baseband(bool on); // modulated by the baseband (DC coupled, SSB) instead of the mic; off: as before
+void trx_tx_tones(bool on);    // the carrier moved by the chip's own stopped tones (their gains, 0x70), or off: as before
 void trx_ssb_baseband(void);     // with the DMR settings: the SSB demodulator's audio to the baseband (ssb_radio.c)
 void trx_wide_baseband(bool on); // with the DMR settings: the widest filters to the baseband (TETRA, #669); off: as before
 // The RF gain fixed: the AGC at index 3, its gains (LNA short 9:8, LNA 7:5, mixer 4:3, PGA 2:0) these

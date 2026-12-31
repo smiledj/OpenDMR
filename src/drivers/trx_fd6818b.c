@@ -303,6 +303,7 @@ trx_driver_t trx_fd6818b = {
     .tx_tail_end = fd68xx_tx_tail_end,
     .tx_fsk = fd68xx_tx_fsk,
     .tx_baseband = fd68xx_tx_baseband,
+    .tx_tones = fd68xx_tx_tones,
     .ssb_baseband = fd68xx_ssb_baseband,
     .wide_baseband = wide_baseband,
     .rf_gain = fd68xx_rf_gain,
