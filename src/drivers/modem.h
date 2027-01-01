@@ -47,8 +47,7 @@ void modem_set_mod_scale(uint32_t scale);
 void modem_fm_receive(bool wide, uint8_t dac_gain); // dac_gain: GCR_DACL (factory_cal_rx_dac_gain())
 void modem_fm_transmit(bool wide, uint8_t mic_gain); // mic_gain: GCR_ADCL (settings.mic_gain_fm)
 void modem_fm_audio(bool on);                        // the received audio through to the DAC
-void modem_mic_gain(uint8_t gain);                   // the codec's mic for SSB: 20 dB boost + gain (the digital mic setting)
-void modem_digital_mic_gain(uint8_t gain);           // the digital modes': 10 dB under modem_mic_gain()
+void modem_digital_mic_gain(uint8_t gain);           // the codec's mic for the digital modes and SSB
 
 #define MODEM_BEEP_BLOCK 32 // bytes: 16 samples
 void modem_beep(bool on);                            // the prompt path to the DAC (the FM audio path off meanwhile)

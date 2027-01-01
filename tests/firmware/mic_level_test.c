@@ -124,6 +124,25 @@ static double word(double db)
     return dbfs(squares, 30 * MIC_LEVEL_BLOCK);
 }
 
+// SSB's gain (dB, the setting 16) at the end of `seconds` of the voice or of the noise alone
+static double ssb_gain(double voice_db, double noise_db, int seconds)
+{
+    double v = 32768 * pow(10, voice_db / 20) * sqrt(2), z = 32768 * pow(10, noise_db / 20) * sqrt(3);
+    int32_t gain = 0;
+
+    for (int b = 0; b < seconds * 100; b++) {
+        int16_t x[MIC_LEVEL_BLOCK];
+
+        for (int i = 0; i < MIC_LEVEL_BLOCK; i++) {
+            double t = ((b * MIC_LEVEL_BLOCK) + i) / 8000.0;
+
+            x[i] = (int16_t)((((b % 50) < 40) ? (v * sin(2 * 3.14159265 * 400 * t)) : 0) + (z * noise_sample()) + 200);
+        }
+        gain = mic_level_follow(x, MIC_LEVEL_NORMAL);
+    }
+    return 20 * log10(gain / 256.0);
+}
+
 static void check(const char *what, double got, double low, double high)
 {
     int ok = (got >= low) && (got <= high);
@@ -157,6 +176,12 @@ int main(void)
     }
     check("silence (the DC under a moving gain)", run(-200, -200, 1, 16, &peak), -200, -70);
     check("bass, 60 Hz at -20: 15 dB off at least", hum(60, -20), -80, -34); // 25 dB, and the gain of 10
+    mic_level_start();
+    check("SSB: a quiet voice, -26", ssb_gain(-26, -60, 10), 9, 10.1);
+    check("SSB: in the pause after it, as it was", ssb_gain(-200, -60, 3), 9, 10.1);
+    mic_level_start();
+    check("SSB: the next key, as it was", ssb_gain(-200, -60, 1), 9, 10.1);
+    check("SSB: a loud voice, left to the limiter", ssb_gain(-8, -60, 4), -0.1, 0.1);
     printf(failed ? "%d failed\n" : "all passed\n", failed);
     return failed != 0;
 }

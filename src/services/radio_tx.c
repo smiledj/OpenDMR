@@ -58,6 +58,7 @@
 #include "ysf_radio.h"
 #include "dstar_radio.h"
 #include "ssb_tx.h"
+#include "mic_level.h"
 #include "ssb_radio.h"
 #include "dmr_compat.h"
 #include "extra_options.h"
@@ -534,7 +535,7 @@ static void tx_ssb_start(void)
     }
     trx_set_demod(TRX_DEMOD_FM);
     transmit_on();
-    modem_mic_gain(settings.mic_gain_dmr); // the codec's mic as DMR has it (FM's 26 dB clipped it)
+    modem_digital_mic_gain(MIC_LEVEL_NORMAL); // the codec's mic as DMR has it; the setting: ssb_tx_level()
     test.lsb = (rs.channel.mode == CODEPLUG_MODE_LSB);
     test.peak = ssb_tx_mic_peak;
     test.mic = true;

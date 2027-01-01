@@ -334,7 +334,7 @@ bool RAM_CODE sound_mic_take(int16_t out[WAV_BUFFER_SIZE / 2])
     return have;
 }
 
-// The digital modes' voice encoders take the mic here (SSB, with its own AGC, does not)
+// The digital modes' voice encoders take the mic here (SSB: ssb_tx.c)
 bool sound_voice_take(int16_t out[WAV_BUFFER_SIZE / 2])
 {
     if (!sound_mic_take(out)) {

@@ -63,6 +63,9 @@ extern int16_t ssb_fir_im[SSB_FIR_TAPS];
 bool ssb_tx_start(const ssb_tx_test_t *test);
 void ssb_tx_stop(void); // the interrupt off, the PA drive 0 (any task, any time)
 bool ssb_tx_running(void);
+// The mic's automatic level (mic_level.h) for what came in since the last call, every 25 ms (the radio task); nothing
+// when SSB is not sent
+void ssb_tx_level(uint8_t setting);
 
 // The PA bias with the envelope by the RF chip's gain (0: the envelope by the bias, as before); that envelope's shift
 // against the sample the baseband plays (1/16000 s); the gain's phase taken out of the phase sent (0: not)

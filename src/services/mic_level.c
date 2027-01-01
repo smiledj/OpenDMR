@@ -27,7 +27,7 @@
  */
 
 /*
- * OpenDMR: the automatic level of the digital modes' mic (mic_level.h), before their voice encoders.
+ * OpenDMR: the automatic level of the digital modes' mic (mic_level.h), before their voice encoders, and SSB's gain.
  *
  * A fixed gain suits one voice at one distance (#673 too loud, #853 too quiet). An IC-705 sends D-STAR speech at about
  * -19 dBFS (RMS of the decoded speech, its pauses left out) whether it gets it at -18 or at -40 dBFS (2026-12-31); five
@@ -45,6 +45,7 @@
  */
 
 #include "mic_level.h"
+#include <stdbool.h>
 
 // The bass off: a Butterworth high-pass at 250 Hz, 1 / 16384 (b0, -2 b0, b0; a1, a2)
 #define HP_B0    14259
@@ -58,6 +59,7 @@
 #define GAIN_MIN    (GAIN_ONE / 10)
 #define PEAK_MAX    29000
 #define TARGET      22000000 // the speech's loud part; the whole at about -19 dBFS, as an IC-705's
+#define TARGET_SSB  44000000 // 3 dB more: its peaks near the limiter's top (ssb_tx.c LEVEL_TOP)
 #define SPEECH_MIN  17000    // -48 dBFS: never speech below
 #define NOISE_RATIO 8        // speech is 9 dB over the noise
 #define NOISE_FIRST 2000
@@ -79,6 +81,7 @@ static int32_t gain_now = GAIN_ONE;  // at the last block's end, the setting in
 static int32_t gain_auto = GAIN_ONE; // ... without it
 static uint8_t quiet = PAUSE;        // blocks since the last speech, PAUSE at most
 static uint8_t onset;                // blocks of speech left that set the level
+static bool first;                   // mic_level_start(): the filter starts on the mic's DC
 
 static int32_t high_pass(int32_t x)
 {
@@ -117,8 +120,8 @@ static uint32_t root(uint32_t v)
     return r;
 }
 
-// The speech's and the noise's power, from a block's
-static void follow(uint32_t power)
+// The speech's and the noise's power, from a block's; quick: the first words after a pause set the level at once
+static void follow(uint32_t power, bool quick)
 {
     if (power < noise) {
         noise -= (noise - power) / NOISE_DOWN;
@@ -129,7 +132,7 @@ static void follow(uint32_t power)
         quiet += (quiet < PAUSE);
         return;
     }
-    if (quiet == PAUSE) {
+    if (quick && (quiet == PAUSE)) {
         onset = ONSET;
     }
     quiet = 0;
@@ -139,6 +142,42 @@ static void follow(uint32_t power)
         speech -= (speech - power) / ((onset > 0) ? ONSET_QUIETER_DIV : QUIETER_DIV);
     }
     onset -= (onset > 0);
+}
+
+// The gain that brings the speech to `target`: the root of target / speech in 1 / 256
+static int32_t gain_for(uint32_t target)
+{
+    int32_t gain = (int32_t)root((uint32_t)(((uint64_t)target << 16) / ((speech > 0) ? speech : 1)));
+
+    return (gain > GAIN_MAX) ? GAIN_MAX : ((gain < GAIN_MIN) ? GAIN_MIN : gain);
+}
+
+void mic_level_start(void)
+{
+    first = true;
+}
+
+int32_t mic_level_follow(const int16_t x[MIC_LEVEL_BLOCK], uint8_t setting)
+{
+    uint64_t squares = 0;
+
+    if (first) { // or the step to it is taken for speech
+        hp_x1 = hp_x2 = x[0];
+        hp_y1 = hp_y2 = 0;
+        first = false;
+    }
+    for (int i = 0; i < MIC_LEVEL_BLOCK; i++) {
+        int32_t s = high_pass(x[i]);
+
+        squares += (uint32_t)(s * s);
+    }
+    follow((uint32_t)(squares / MIC_LEVEL_BLOCK), false);
+
+    int32_t gain = gain_for(TARGET_SSB);
+
+    gain = (gain > GAIN_ONE) ? gain : GAIN_ONE;
+    mic_level_gain = (uint16_t)gain;
+    return with_setting(gain, (int)setting - MIC_LEVEL_NORMAL);
 }
 
 void mic_level_block(int16_t x[MIC_LEVEL_BLOCK], uint8_t setting)
@@ -153,12 +192,10 @@ void mic_level_block(int16_t x[MIC_LEVEL_BLOCK], uint8_t setting)
         squares += (uint32_t)(s * s);
         peak = (m > peak) ? m : peak;
     }
-    follow((uint32_t)(squares / MIC_LEVEL_BLOCK));
+    follow((uint32_t)(squares / MIC_LEVEL_BLOCK), true);
 
-    // the root of TARGET / speech in 1 / 256
-    int32_t gain = (int32_t)root((uint32_t)(((uint64_t)TARGET << 16) / ((speech > 0) ? speech : 1)));
+    int32_t gain = gain_for(TARGET);
 
-    gain = (gain > GAIN_MAX) ? GAIN_MAX : ((gain < GAIN_MIN) ? GAIN_MIN : gain);
     if ((quiet == PAUSE) && (gain > GAIN_ONE)) {
         gain = gain_auto - ((gain_auto - GAIN_ONE) / PAUSE_DIV);
     }

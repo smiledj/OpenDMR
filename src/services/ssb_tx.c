@@ -41,6 +41,7 @@
 #include "dmr_compat.h"
 #include "ssb_tx.h"
 #include "ssb_radio.h"
+#include "mic_level.h"
 
 #define TIMER_BLOCK 3    // TIMER4 of the main firmware (C7000_DRV.h), vector 36: free
 #define IRQ_TIMER4  4
@@ -96,14 +97,14 @@ static const uint16_t PA_DAC[] = {0, 1100, 1204, 1400, 1600, 1800, 2000, 2200, 2
 // 0.2 - 4 ms, which undid every change of the gain. At 1800 with the low codes only it is at its end, so the output
 // follows the gain at once. Measured 2026-12-31 at 433.5 MHz (HackRF): each code's amplitude (Q15 of 2/5's) and the
 // phase it turns the carrier by (2^16 a turn), taken out of the phase sent. Codes with about one phase for an
-// amplitude; above 2/5 the loop works again. In RAM (.data): tools change it over the cable before a start
+// amplitude. In RAM (.data): tools change it over the cable before a start
 #define REG_GAIN  0x36
-#define GAIN_PEAK 19660 // 60 %: near the top the PA's loop cuts the output for 90 us
+#define GAIN_PEAK 26200 // 80 %
 #define GAINS     13
 #define LEVELS    128 // gain_of, turn_of: by the amplitude's top 7 bits
 static uint8_t __attribute__((section(".data.ssb_gain"))) gain_code[GAINS] = {0, 1, 2, 3, 010, 4, 5, 6, 7, 015, 016, 024, 025};
-static uint16_t __attribute__((section(".data.ssb_gain"))) gain_amp[GAINS] = {1447, 1586, 1974, 4031, 5438, 7336, 9129, 11897, 15326, 18007, 23064, 25730, 32767};
-static int16_t __attribute__((section(".data.ssb_gain"))) gain_turn[GAINS] = {-30401, -27853, -20753, -14564, -16384, -10377, -8374, -6190, -3095, -2549, 728, 0, 3095};
+static uint16_t __attribute__((section(".data.ssb_gain"))) gain_amp[GAINS] = {1173, 1372, 1771, 3397, 4803, 6363, 8577, 11410, 15062, 18127, 23594, 25730, 32767};
+static int16_t __attribute__((section(".data.ssb_gain"))) gain_turn[GAINS] = {-30037, -28217, -21845, -13472, -16748, -9467, -8192, -6008, -2185, -2913, 1456, 0, 3095};
 
 // The signal half a sample on, from four samples: around the band's middle (1350 Hz), where a plain interpolation
 // would lose the band's top. -1/16, 9/16, 9/16, -1/16 turned by 1350 Hz times the distance (Q15)
@@ -216,6 +217,7 @@ static int16_t __attribute__((section(".data.ssb_fine"))) fine[PLACES][FINE] = {
 #define AGC_MIN    16 // Q8
 #define MIC_SKIP   1600 // samples (0.2 s): the debug from then on
 #define MIC_RAIL   32000
+#define BOOST_GLIDE 7 // the automatic level's gain in 16 ms
 
 // Two vowels for "ssb wave": one period each, 125 Hz (/a/: 700, 1200, 2500 Hz) and 8000 / 46 Hz (/i/: 400, 2000,
 // 2800 Hz), harmonics up to 3.4 kHz in phase (peaky as a voice), the sum's peak 20000 (crest 18 dB)
@@ -289,8 +291,14 @@ static struct {
     uint16_t mic_seen;               // samples since the start, up to MIC_SKIP
     int16_t mic_buf[MIC_BLOCKS][MIC_BLOCK];
     int32_t level_peak;              // Q8
-    int32_t quiet_level;             // Q8, bias_follow()
-    int32_t bias;                    // now
+    int32_t pa_most;                 // pa_follow(): the largest in the block, where to, where
+    int32_t pa_to;
+    int32_t pa_now;
+    uint8_t pa_at;
+    volatile uint32_t mic_blocks;    // fetched since the start, the n-th in mic_buf[n % MIC_BLOCKS]
+    uint32_t levelled;               // of them, ssb_tx_level()
+    volatile int32_t boost_to;       // the automatic level's gain, Q8
+    int32_t boost;                   // on its way there, Q16
     int32_t fade;                    // samples since the mic is steady, up to FADE_IN
     int32_t fir_re;                  // between mic_in() and mic_analytic()
     int16_t fir_line[2 * FIR_TAPS];  // twice: fir_line[fir_at + k] is the sample k before the last
@@ -396,6 +404,7 @@ static void RAM_CODE mic_fetch(void)
 {
     if ((s.mic_count < MIC_BLOCKS) && sound_mic_part(s.mic_buf[(s.mic_head + s.mic_count) % MIC_BLOCKS])) {
         s.mic_count++;
+        s.mic_blocks++;
     }
 }
 
@@ -483,64 +492,31 @@ static void RAM_CODE mic_in(void)
     s.fir_re = re;
 }
 
-// The mic's gain (Q8), as an SSB rig's ALC: fixed (LEVEL_TOP / LEVEL_FIXED, 2.25; the mic gain setting is before it), only
-// turned down for what would go over LEVEL_TOP, in less than a ms, and back in 1 s. Nothing quiet is turned up: that
-// lifted the breath and the consonants after a pause over the vowels, the mic's noise by 10 dB in the first second, and
-// the receiver's own sound in the mic, an echo (2026-12-31). FADE_IN: the key's own click, for 50 ms in the mic
-#define LEVEL_TOP   27000
-#define LEVEL_FIXED 12000
-#define FADE_IN     1024 // samples, 128 ms
-#define LEVEL_FALL  13 // 1/8192 a sample, 1 s
-// Under the gain's lowest step (23 dB under the peaks) the output goes on down with the sound by the PA's bias, its low
-// end, where the output is what the bias asks for: at 1050, 1075 .. 1175 the lowest step sends 0.04, 0.08, 0.21, 0.39,
-// 0.62, 0.93 of what it does at 1800, under 1050 nothing (HackRF, 433.5 MHz, 2026-12-31). Not 1300 - 1700: less there
-// too, but by two ways that cancel, at a bias that moves (a buzz after the key). Up at once (the sound comes 2 ms later,
-// as long as the PA needs), down in about 60 ms: no switching to be heard. The mic is
-// never shut: a quiet room is sent as quiet as it is, as other SSB rigs do
-#define BIAS_NONE   1000
-#define BIAS_LOW    1050
-#define BIAS_STEP   25
-#define BIAS_POINTS 6
-#define QUIET_FALL  9 // 1/512 a sample
-static void RAM_CODE bias_follow(int32_t level) // the magnitude to send, Q15
-{
-    static const uint8_t __attribute__((section(".data.ssb_bias"))) part[BIAS_POINTS] = {10, 20, 54, 100, 159, 238}; // Q8
-    int32_t more = (level << 8) - s.quiet_level;
-    s.quiet_level += (more > 0) ? more : (more >> QUIET_FALL);
-    int32_t of = (((s.quiet_level >> 8) * s.peak) >> 15) * 256 / gain_amp[0]; // of the lowest step's, Q8
-    int32_t bias = ssb_tx_bias;
-    if (of < part[0]) {
-        bias = BIAS_NONE + ((BIAS_LOW - BIAS_NONE) * of) / part[0];
-    } else if (of < part[BIAS_POINTS - 1]) {
-        int k = 0;
-        while (of >= part[k + 1]) {
-            k++;
-        }
-        bias = BIAS_LOW + BIAS_STEP * k + (BIAS_STEP * (of - part[k])) / (part[k + 1] - part[k]);
-    }
-    if (bias != s.bias) {
-        s.bias = bias;
-        modem_pa_drive_now((uint16_t)bias);
-    }
-}
-
-static int32_t RAM_CODE level_gain(int32_t re, int32_t im)
+// The voice's level and the PA's bias as the BT-9000's firmware has them (src/modes/ssb_tx.c, src/app/talk.c): the peak up
+// in less than 1 ms, down in 0.3 s, always to 0.8 of the top; under QUIETEST no more gain. The bias follows the words'
+// loudness, not the waves: PA_FROM, where the PA begins, and on from there by the largest amplitude in PA_BLOCK steps,
+// 1.3 ms before the gain, 0.8 ms from end to end, down in 15 ms. So nothing is sent in a pause
+// FADE_IN: the key's own click, for 50 ms in the mic
+#define FADE_IN    1024
+#define LEVEL_MAKE (26214 << 8)
+#define QUIETEST   8290 // 10 dB of gain at the most: the codec makes 40 - 80 of noise by itself
+#define PA_FROM    1000
+#define PA_BLOCK   21
+static int32_t RAM_CODE level_gain(int32_t re, int32_t im) // Q8
 {
     int32_t a = (re < 0) ? -re : re;
     int32_t b = (im < 0) ? -im : im;
     int32_t size = (a > b) ? (a + ((3 * b) >> 3)) : (b + ((3 * a) >> 3)); // to 7 %
-    int32_t more = (size << 8) - s.level_peak;                           // Q8
-    s.level_peak += (more > 0) ? (more >> 2) : (more >> LEVEL_FALL);
-    int32_t peak = s.level_peak >> 8;
-    int32_t gain = (LEVEL_TOP << 8) / ((peak > LEVEL_FIXED) ? peak : LEVEL_FIXED);
+    int32_t more = (size << 8) - s.level_peak; // Q8
+    s.level_peak += (more > 0) ? (more / 5) : (more / 2500);
+    int32_t level = s.level_peak >> 8;
+    int32_t gain = LEVEL_MAKE / ((level > QUIETEST) ? level : QUIETEST);
     if (s.fade < FADE_IN) {
         if (s.mic_primed || s.wave) {
             s.fade++;
         }
         gain = (gain * ((s.fade * s.fade) >> 10)) >> 10;
     }
-    int32_t sent = (size * gain) >> 8;
-    bias_follow((sent > 32767) ? 32767 : sent);
     if (s.mic_seen >= MIC_SKIP) {
         if (gain < ssb_tx_mic_debug[1]) {
             ssb_tx_mic_debug[1] = gain;
@@ -772,6 +748,20 @@ static int32_t RAM_CODE tone_gain(int32_t value, int32_t unit, int32_t *made)
     return (e << 5) + n - 32;
 }
 
+// The PA's bias for the amplitudes to come
+static void RAM_CODE pa_follow(int32_t m)
+{
+    s.pa_most = (m > s.pa_most) ? m : s.pa_most;
+    if (++s.pa_at == PA_BLOCK) {
+        s.pa_to = (s.pa_to * 242) >> 8;
+        s.pa_to = (s.pa_most > s.pa_to) ? s.pa_most : s.pa_to;
+        s.pa_most = 0;
+        s.pa_at = 0;
+    }
+    s.pa_now += CLAMP(s.pa_to - s.pa_now, -(32768 / PA_BLOCK), 32768 / PA_BLOCK);
+    modem_pa_drive_now((uint16_t)(PA_FROM + (((ssb_tx_bias - PA_FROM) * s.pa_now) >> 15)));
+}
+
 // One of the chip's steps: the gains made ready the last time out first, so they never tremble, then the next ones
 static void RAM_CODE step_tones(void)
 {
@@ -836,6 +826,9 @@ static void RAM_CODE step_tones(void)
     int32_t m = ((magnitude >> 13) * CORDIC_K_Q15) >> 15;
     m = (m > 32767) ? 32767 : m;
     uint32_t level = ((uint32_t)m * s.peak) >> 23;
+    if (s.mic || s.wave) {
+        pa_follow(m);
+    }
     s.late_at = (uint8_t)((s.late_at + 1) & (LATE - 1));
     s.late[s.late_at] = s.gain_of[level];
     if (ssb_tx_gain_phase) {
@@ -1009,7 +1002,7 @@ bool ssb_tx_start(const ssb_tx_test_t *test)
     s.gated = false;
     s.by_gain = (ssb_tx_bias != 0) && (test->env_hi == 0); // the PA and FM path tests set the bias themselves
     if (s.by_gain && test->mic && !test->wave) {
-        s.peak = GAIN_PEAK;
+        s.peak = 32767;
     }
     s.mic = test->mic;
     s.wave = test->wave;
@@ -1024,10 +1017,19 @@ bool ssb_tx_start(const ssb_tx_test_t *test)
     s.fir_at = 0;
     s.hp_in = 0;
     s.hp_out = 0;
-    s.level_peak = LEVEL_FIXED << 8;
-    s.quiet_level = 0;
+    s.level_peak = 0;
+    s.pa_most = 0;
+    s.pa_to = 0;
+    s.pa_now = 0;
+    s.pa_at = 0;
     s.fade = 0;
-    s.bias = 0;
+    s.mic_blocks = 0;
+    s.levelled = MIC_DROP;
+    if (s.boost_to == 0) { // the automatic level goes on from the last transmission
+        s.boost_to = 256;
+    }
+    s.boost = s.boost_to << 8;
+    mic_level_start();
     if ((s.agc == 0) || s.by_gain) { // the AGC goes on from the last transmission; the first starts at 16 times
         s.agc = 4096 << 8;
     }
@@ -1095,7 +1097,7 @@ bool ssb_tx_start(const ssb_tx_test_t *test)
         s.gain_base = s.gain_before & 0xFFC0;
         s.code = gain_code[0];
         trx_spi_write(REG_GAIN, (uint16_t)(s.gain_base | s.code));
-        modem_pa_drive(test->mic ? BIAS_NONE : ssb_tx_bias); // the mic: bias_follow()
+        modem_pa_drive(test->mic ? PA_FROM : ssb_tx_bias);
     }
 
     gpio_output(s.pa_pin, true); // off until here on an SSB channel: at the full gain it clicked
@@ -1132,4 +1134,19 @@ void ssb_tx_stop(void)
 bool ssb_tx_running(void)
 {
     return s.running;
+}
+
+void ssb_tx_level(uint8_t setting)
+{
+    if (!s.running || !s.mic || s.wave) {
+        return;
+    }
+    uint32_t now = s.mic_blocks;
+    if ((now > s.levelled) && ((now - s.levelled) >= MIC_BLOCKS)) { // late: the oldest is being written over
+        s.levelled = now - (MIC_BLOCKS - 1);
+    }
+    while (s.levelled < now) {
+        s.boost_to = mic_level_follow(s.mic_buf[s.levelled % MIC_BLOCKS], setting);
+        s.levelled++;
+    }
 }
