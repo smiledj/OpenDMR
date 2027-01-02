@@ -39,6 +39,7 @@
 #include "tones.h"
 #include "util.h"
 #include "trx_fd68xx.h"
+#include "systime.h"
 
 #define REG_VOLUME    0x48
 #define REG_BANDWIDTH 0x43
@@ -64,6 +65,12 @@
 // (D-STAR, NXDN48) are better with 0: 1.2 % against 1.8, 3.0 against 3.5 (2026-12-26)
 #define BANDWIDTH_DIGITAL        0x4648
 #define BANDWIDTH_DIGITAL_NARROW 0x4048
+// Transmitting by the tones: bits 8:6 the transmit audio's second low pass. 0 is 3 kHz (-6 dB at 3.6), which bent the
+// phase of a voice wherever its frequency jumps; 7: flat to 4.2 kHz, -6 dB at 5.5 (HackRF, 2026-12-31)
+#define BANDWIDTH_TONES 0x31E8
+// SSB received with the oscillator 10 kHz beside the carrier (ssb_radio.c): every filter at its widest, -3 dB at 7.6 kHz,
+// -6 at 9.9, the signal over the noise the same all the way (HackRF, 2027-01-02)
+#define BANDWIDTH_SSB_WIDE 0x7FE8
 #define BANDWIDTH_SSB 0x3658 // 6.25 kHz mode, RF filter 3 kHz (BK4819_FILTER_BW_NARROWER of the UV-K5 firmware)
 // AM: the channel's bandwidth as FM, but the RF filter fixed (bits 11:9 as 14:12), 3.75 kHz or, in the 25 kHz mode,
 // about 6. The radio's own firmware has 0x0048, 1.7 kHz: a voice's 2.7 kHz came 6 dB down, 3.1 kHz 11, and a station 5
@@ -469,7 +476,7 @@ void fd68xx_tx_tail_end(void)
     trx_spi_write(REG_TAIL, TAIL_NONE);
 }
 
-// SSB received through the baseband (ssb_radio.c, the DMR settings otherwise): no IF, the 3 kHz filter, the SSB
+// SSB received through the baseband (ssb_radio.c, the DMR settings otherwise): no IF, the widest filters, the SSB
 // demodulator's audio to the baseband (0x47 as DMR's 0x0140 but the SSB audio; measured 2026-12-05: a clean tone in
 // the modem's recording). The RF gain then set by the caller (fd68xx_rf_gain())
 void fd68xx_ssb_baseband(void)
@@ -477,7 +484,7 @@ void fd68xx_ssb_baseband(void)
     // after the DMR table (the CPU's SSB takes the digital modes' path): its AFC off again, no carrier to follow
     trx_spi_write(REG_AFC, (uint16_t)(trx_spi_read(REG_AFC) | AFC_OFF));
     trx_spi_write(REG_IF, 0);
-    trx_spi_write(REG_BANDWIDTH, BANDWIDTH_SSB);
+    trx_spi_write(REG_BANDWIDTH, BANDWIDTH_SSB_WIDE);
     trx_spi_write(REG_AF, (uint16_t)((AF_SSB << 8) | 0x40));
 }
 
@@ -545,6 +552,54 @@ void fd68xx_tx_baseband(bool on)
     } else {
         trx_spi_write(0x50, reg_50_before);
     }
+}
+
+/* Transmitting with the carrier moved by the chip's two tones, stopped: each is a constant then, one at its top, one at
+   its bottom, and their gains (0x70) move the carrier up and down, from DC, within 0.1 ms (SSB, ssb_tx.c; the way of the
+   BT-9000's firmware, src/drivers/tx.c, bk_exciter()). After 0x30's restart Tone1 is at 0 and Tone2 at its bottom,
+   always (HackRF, 2026-12-31): only Tone1 is turned, a quarter at 1 kHz. A tone moves the carrier by 752 Hz times
+   (32 + n % 32) / 32 * 2^(n / 32), n its gain; both have to be on. Off: the registers as they were */
+#define TONES_TOP_US 400
+static uint32_t tones_from; // systime_get_us() at the chip's restart
+static const uint16_t tones_set[][2] = {{0x7E, 0x3006}, {0x29, 0xA000}, {0x2B, 0x0007}, {0x2F, 0x9810}, {0x40, 0x3680},
+                                        {0x50, DMR_50_TX}, {0x51, 0x0000}, {0x70, 0x8080}, {0x71, 0x0000}, {0x72, 0x0000}, {REG_BANDWIDTH, BANDWIDTH_TONES}};
+#define TONES_SET ((int)(sizeof(tones_set) / sizeof(tones_set[0])))
+
+void fd68xx_tx_tones(bool on)
+{
+    static uint16_t before[TONES_SET];
+
+    if (!on) {
+        for (int i = 0; i < TONES_SET; i++) {
+            trx_spi_write((uint8_t)tones_set[i][0], before[i]);
+        }
+        return;
+    }
+    uint16_t control = trx_spi_read(REG_CONTROL);
+    for (int i = 0; i < TONES_SET; i++) {
+        before[i] = trx_spi_read((uint8_t)tones_set[i][0]);
+        trx_spi_write((uint8_t)tones_set[i][0], tones_set[i][1]);
+    }
+    delay_ms(1);
+    trx_spi_write(REG_CONTROL, 0x0000); // the tones stand still already, or they start anywhere
+    delay_ms(1);
+    uint32_t psr = irq_save();
+    trx_spi_write(REG_CONTROL, 0x0200); // the VCO calibration first
+    delay_us(50);
+    trx_spi_write(REG_CONTROL, control);
+    tones_from = systime_get_us();
+    irq_restore(psr);
+    delay_ms(5);
+    psr = irq_save();
+    trx_spi_write(REG_TONE1_HZ, 10324);
+    delay_us(TONES_TOP_US);
+    trx_spi_write(REG_TONE1_HZ, 0x0000);
+    irq_restore(psr);
+}
+
+uint32_t fd68xx_tx_tones_from(void)
+{
+    return tones_from;
 }
 
 /* FFSK (MDC1200): the FSK modem as BK4819_send_MDC1200() of the UV-K5 firmware (OneOfEleven) */

@@ -68,9 +68,10 @@
 #define GCR_MIC1   CODEC(0x23)
 #define GCR_ADCL   CODEC(0x25)
 
-#define MIC_BOOST_STEPS 5 // GCR_MIC1, 4 dB a step: 20 dB (SSB, modem_mic_gain())
-// The digital modes' mic (#673): 10 dB under the SSB gain of the same setting, an 8 dB boost (12 dB less) and 2 dB more
-// in the ADC. On BrandMeister TG 91 (2026-12-22) five stations' speech averaged 7.6 dB under ours at the default 16
+#define MIC_BOOST_STEPS 5 // GCR_MIC1, 4 dB a step: 20 dB
+// The mic of the digital modes (#673) and SSB: 10 dB under that at the same setting, an 8 dB boost (12 dB less) and 2 dB
+// more in the ADC. On BrandMeister TG 91 (2026-12-22) five stations' speech averaged 7.6 dB under ours at the default
+// 16. SSB with the 20 dB: a voice near the mic at the ADC's top, a receiver near by howled after the key
 #define DIGITAL_MIC_BOOST_STEPS 2
 #define DIGITAL_MIC_ADC_PLUS    2
 #define CR_DAC_AGC CODEC(0x2B)
@@ -219,12 +220,6 @@ void modem_fm_transmit(bool wide, uint8_t mic_gain)
     WORK_MODE = WORK_MODE_FM_TX;
     FM_PTT = 0x00;
     GCR_ADCL = mic_gain | 0x80;
-}
-
-void modem_mic_gain(uint8_t gain)
-{
-    GCR_MIC1 = MIC_BOOST_STEPS;
-    GCR_ADCL = gain | 0x80;
 }
 
 void modem_digital_mic_gain(uint8_t gain)

@@ -26,7 +26,7 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-// The automatic level of the digital modes' mic (mic_level.c)
+// The automatic level of the digital modes' and SSB's mic (mic_level.c)
 #ifndef DM32_MIC_LEVEL_H
 #define DM32_MIC_LEVEL_H
 
@@ -38,6 +38,12 @@
 // The next 10 ms of the mic brought to the usual level, `setting` - MIC_LEVEL_NORMAL dB over it. The gain goes on from
 // the last transmission
 void mic_level_block(int16_t x[MIC_LEVEL_BLOCK], uint8_t setting);
+
+// SSB (ssb_tx.c), which has a limiter of its own: only the gain, in 1 / 256, from the next 10 ms of the mic. Never under
+// 1 (and the setting): a quiet voice is brought up, a loud one left to the limiter. It moves slowly, stays in the pauses
+// and goes on from the last transmission: no change at a word's start. mic_level_start(): before a transmission's first
+void mic_level_start(void);
+int32_t mic_level_follow(const int16_t x[MIC_LEVEL_BLOCK], uint8_t setting);
 
 extern volatile uint16_t mic_level_gain; // the automatic gain in 1 / 256 (read over the cable)
 

@@ -86,7 +86,7 @@ static inline bool codeplug_mode_can_transmit(uint8_t mode)
 {
     return (mode == CODEPLUG_MODE_FM) || (mode == CODEPLUG_MODE_DMR) || (mode == CODEPLUG_MODE_P25) ||
            (mode == CODEPLUG_MODE_NXDN) || (mode == CODEPLUG_MODE_M17) || (mode == CODEPLUG_MODE_YSF) ||
-           (mode == CODEPLUG_MODE_DSTAR) || codeplug_mode_is_ssb(mode); // SSB: a test (ssb_tx.c)
+           (mode == CODEPLUG_MODE_DSTAR) || codeplug_mode_is_ssb(mode);
 }
 
 // "FM", "DMR", "AM", "USB", "LSB", "P25", "NXDN", "M17", "YSF", "D-STAR", "TETRA"

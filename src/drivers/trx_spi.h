@@ -39,6 +39,7 @@
 void trx_spi_init(void); // the pins
 // From a task or an interrupt (the DMR engine switches the transmitter per burst), from RAM
 void trx_spi_write(uint8_t reg, uint16_t value);
+void trx_spi_write_quick(uint8_t reg, uint16_t value); // from an interrupt only: about 5 us instead of 18
 uint16_t trx_spi_read(uint8_t reg);
 
 #endif

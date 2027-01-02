@@ -104,6 +104,35 @@ void RAM_CODE trx_spi_write(uint8_t reg, uint16_t value)
     irq_restore(psr);
 }
 
+// 0.1 us half a clock, as the BT-9000's BK4829 takes it (its tx.c quick()); the port's other pins stay as they are, so
+// nothing else may change them meanwhile: the interrupts are off
+#define HALF_CLOCK() __asm__ volatile("nop\n nop\n nop\n nop\n nop\n nop\n nop\n nop\n nop\n nop")
+
+void RAM_CODE trx_spi_write_quick(uint8_t reg, uint16_t value)
+{
+    uint32_t psr = irq_save();
+    volatile uint32_t *port = &GPIO_DR(PIN_SCL);
+    uint32_t idle = (*port & ~(GPIO_BIT(PIN_SCL) | GPIO_BIT(PIN_SDA))) | GPIO_BIT(PIN_SCN);
+    uint32_t low = idle & ~GPIO_BIT(PIN_SCN);
+    uint32_t bits = ((uint32_t)reg << 24) | ((uint32_t)value << 8);
+
+    GPIO_DDR(PIN_SDA) |= GPIO_BIT(PIN_SDA); // a read leaves it an input
+    *port = low;
+    HALF_CLOCK();
+    for (int i = 0; i < 24; i++) {
+        uint32_t bit = low | ((bits & 0x80000000u) ? GPIO_BIT(PIN_SDA) : 0);
+        bits <<= 1;
+        *port = bit;
+        HALF_CLOCK();
+        *port = bit | GPIO_BIT(PIN_SCL);
+        HALF_CLOCK();
+    }
+    *port = low;
+    HALF_CLOCK();
+    *port = idle | GPIO_BIT(PIN_SDA);
+    irq_restore(psr);
+}
+
 uint16_t RAM_CODE trx_spi_read(uint8_t reg)
 {
     uint16_t value;

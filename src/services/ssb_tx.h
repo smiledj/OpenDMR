@@ -59,14 +59,27 @@ typedef struct ssb_tx_test {
 extern int16_t ssb_fir_re[SSB_FIR_TAPS];
 extern int16_t ssb_fir_im[SSB_FIR_TAPS];
 
-// The menu's SSB TX (Radio options): USB / LSB channels transmit only while it is on. In RAM only: off at every
-// start (the transmitter is a test, its other sideband not far enough down yet)
-extern volatile uint8_t ssb_tx_enabled;
-
 // Starts the interrupt; the radio and the baseband set up first (radio_ssb_test()). false: already running
 bool ssb_tx_start(const ssb_tx_test_t *test);
 void ssb_tx_stop(void); // the interrupt off, the PA drive 0 (any task, any time)
 bool ssb_tx_running(void);
+// The mic's automatic level (mic_level.h) for what came in since the last call, every 25 ms (the radio task); nothing
+// when SSB is not sent
+void ssb_tx_level(uint8_t setting);
+
+// The PA bias with the envelope by the RF chip's gain (0: the envelope by the bias, as before); that envelope's shift
+// against the sample the baseband plays (1/16000 s); the gain's phase taken out of the phase sent (0: not)
+extern volatile uint16_t ssb_tx_bias;
+extern volatile int16_t ssb_tx_gain_delay;
+extern volatile uint16_t ssb_tx_gain_phase;
+// The frequency by the RF chip's stopped tones (trx_tx_tones(); 0: by the baseband), 32000 steps a second; the gain's
+// steps after the frequency's; a tone's Hz at gain 0, times 16 (Tone1 up, Tone2 down); the longest step (us)
+extern volatile uint16_t ssb_tx_tones;
+extern volatile uint16_t ssb_tx_tones_late;
+extern volatile uint16_t ssb_tx_tone_up;
+extern volatile uint16_t ssb_tx_tone_down;
+extern volatile uint32_t ssb_tx_step_us;
+bool ssb_tx_by_tones(const ssb_tx_test_t *test);
 
 // Tuning over the cable (dm32dbg.py mwb): the envelope of the sample this many after the one the baseband plays now
 // (its FM path is about 2.2 ms slower than the PA, 1 ms of it the bias line: -25 with the line's model on, -17
@@ -108,6 +121,6 @@ extern volatile uint16_t ssb_tx_eq_alpha;
 
 // ticks, halves begun, halves begun before the last was full (late), ticks with the half full (waiting), mic
 // samples missing (the capture behind)
-extern volatile uint32_t ssb_tx_stats[5];
+extern volatile uint32_t ssb_tx_stats[6];
 
 #endif

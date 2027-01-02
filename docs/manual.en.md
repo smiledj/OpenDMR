@@ -1128,7 +1128,6 @@ typed within 0.5 s (1 then 2: the 12th), slower the digit is a place of its own.
 | User Power | PA drive of the "user" power level (+W-), 0 - 4100 (steps of 10 with SK2 held) |
 | PTT latch | One press of the PTT starts transmitting, another one stops; needs the channel's TOT |
 | Band Limits | Off / On (amateur bands) / CPS (as set in the CPS) |
-| SSB TX | On: USB / LSB channels transmit (a test: the other sideband is not suppressed far enough yet). Off again at every power on |
 | **Digital modes** | |
 | Allow PC | Off / On / PTT (a private call heard: the PTT calls back) |
 | Filter time | After a DMR talk group is heard, only that one is heard for this long |
