@@ -53,6 +53,9 @@
 #include "aprs.h"
 #include "aprs_heard.h"
 #include "sms.h"
+#include "call_alert.h"
+#include "acars_store.h"
+#include "weather_store.h"
 #include "input.h"
 
 #define INPUT_PERIOD_MS     10
@@ -182,7 +185,7 @@ static void scan(uint32_t *last, uint32_t now)
         idle_activity();
         radio_eco_activity();
         radio_vox_key((keys & (1UL << UI_KEY_PTT)) != 0);
-        display_light_key((changed & keys) == (1UL << UI_KEY_SK1) && (keys == (1UL << UI_KEY_SK1)));
+        display_light_key();
     }
 
     for (int key = 0; key < UI_KEY_COUNT; key++) {
@@ -255,7 +258,7 @@ static void input_task(void *arg)
 
             idle_activity();
             radio_eco_activity();
-            display_light_key(false);
+            display_light_key();
             if (ui_post(&ev)) {
                 last_rotary = rotary;
             }
@@ -291,6 +294,9 @@ static void input_task(void *arg)
             display_light_tick(INPUT_PERIOD_MS);
             aprs_tick();
             sms_tick();
+            call_alert_tick();
+            acars_store_tick();
+            weather_store_tick();
         }
         aprs_heard_tick();
         systime_app_passes++; // alive, for the monitor (systime.c)

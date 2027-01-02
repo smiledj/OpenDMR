@@ -36,6 +36,7 @@
 
 #include <stdio.h>
 #include "util.h"
+#include "icons_large.h"
 #include "qr_screen.h"
 #include "settings.h"
 #include "text.h"
@@ -494,7 +495,7 @@ static const ui_custom_t repeats = {
 };
 
 static const ui_item_t aprs_options_items[] = {
-    {TEXT_MODE, ICONS_COUNT, UI_ITEM_CUSTOM, &mode, NULL},
+    {TEXT_MODE, ICONS_COUNT, UI_ITEM_CUSTOM, &mode, NULL, TEXT_GROUP_BEACON},
     {TEXT_LOCATION, ICONS_COUNT, UI_ITEM_CUSTOM, &location, NULL},
     {TEXT_APRS_SEND_VIA, ICONS_COUNT, UI_ITEM_CUSTOM, &via, NULL},
     {TEXT_YSF_GPS, ICONS_COUNT, UI_ITEM_CUSTOM, &ysf_gps, NULL},
@@ -502,15 +503,15 @@ static const ui_item_t aprs_options_items[] = {
     {TEXT_APRS_INTERVAL, ICONS_COUNT, UI_ITEM_CUSTOM, &interval, NULL},
     {TEXT_APRS_DECAY, ICONS_COUNT, UI_ITEM_CUSTOM, &decay, NULL},
     {TEXT_APRS_COMPRESS, ICONS_COUNT, UI_ITEM_CUSTOM, &compressed, NULL},
-    {TEXT_APRS_SLOW_RATE, ICONS_COUNT, UI_ITEM_CUSTOM, &slow_rate, NULL},
+    {TEXT_APRS_REPEATS, ICONS_COUNT, UI_ITEM_CUSTOM, &repeats, NULL},
+    {TEXT_APRS_SLOW_RATE, ICONS_COUNT, UI_ITEM_CUSTOM, &slow_rate, NULL, TEXT_GROUP_SMART},
     {TEXT_APRS_FAST_RATE, ICONS_COUNT, UI_ITEM_CUSTOM, &fast_rate, NULL},
     {TEXT_APRS_LOW_SPEED, ICONS_COUNT, UI_ITEM_CUSTOM, &low_speed, NULL},
     {TEXT_APRS_HIGH_SPEED, ICONS_COUNT, UI_ITEM_CUSTOM, &high_speed, NULL},
     {TEXT_APRS_TURN_ANGLE, ICONS_COUNT, UI_ITEM_CUSTOM, &turn_angle, NULL},
     {TEXT_APRS_TURN_SLOPE, ICONS_COUNT, UI_ITEM_CUSTOM, &turn_slope, NULL},
     {TEXT_APRS_TURN_TIME, ICONS_COUNT, UI_ITEM_CUSTOM, &turn_time, NULL},
-    {TEXT_APRS_POPUP, ICONS_COUNT, UI_ITEM_CUSTOM, &popup, NULL},
-    {TEXT_APRS_REPEATS, ICONS_COUNT, UI_ITEM_CUSTOM, &repeats, NULL},
+    {TEXT_APRS_POPUP, ICONS_COUNT, UI_ITEM_CUSTOM, &popup, NULL, TEXT_GROUP_OTHER},
     {TEXT_QR_MAP, ICONS_COUNT, UI_ITEM_CUSTOM, &qr_map, NULL},
 };
 
@@ -527,8 +528,15 @@ const ui_item_t aprs_menu_items[APRS_MENU_ITEMS] = {
     [APRS_MENU_OPTIONS] = {TEXT_APRS_OPTIONS, ICONS_SETTINGS, UI_ITEM_LIST, &aprs_options, NULL},
 };
 
+static const uint8_t aprs_menu_icons[] = {
+    ICONS_LARGE_APRS,
+    ICONS_LARGE_BEACON,
+    ICONS_LARGE_OPTIONS,
+};
+
 const ui_list_t aprs_menu = {
     .title = TEXT_APRS,
     .items = aprs_menu_items,
     .count = APRS_MENU_ITEMS,
+    .large_icons = aprs_menu_icons,
 };

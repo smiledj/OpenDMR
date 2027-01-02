@@ -45,7 +45,8 @@
 typedef enum { SCAN_ANALOG, SCAN_DMR, SCAN_P25, SCAN_NXDN, SCAN_M17, SCAN_YSF, SCAN_DSTAR, SCAN_TETRA } scan_kind_t;
 
 // TETRA (a base station transmits all the time: its signal tells nothing): how long to find the cell or the direct
-// mode transmission (its SYNC), then, on one found, to see a call there. Also the dual watch's dwell
+// mode transmission (its SYNC), then, on one found, to see a call there. Also the dual watch's dwell. The channel scan
+// leaves a channel without a signal sooner (scan.c TETRA_QUIET_MS)
 #define SCAN_TETRA_LOCK_MS 1200
 #define SCAN_TETRA_CALL_MS 600
 
@@ -69,7 +70,7 @@ typedef struct {
     uint32_t due_ms;  // when it moves on
     uint32_t dwell_ms;
     bool waiting;  // a DMR / P25 step kept longer for its signal
-    uint8_t floor; // DMR / P25: the signal strength of the steps without a signal (0: not known yet)
+    uint8_t floor; // DMR / P25 / TETRA: the signal strength of the steps without a signal (0: not known yet)
     bool star_held; // * pressed on a paused one: its release (short) or its long press decides; it stays there
     bool move_now;  // locked out with *, UP / DOWN or the knob: on at once, whatever the signal does
     bool stopped;   // stop mode stopped it on a signal: its card stays, UP / DOWN / the knob scan again

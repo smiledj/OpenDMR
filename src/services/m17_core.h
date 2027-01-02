@@ -100,6 +100,9 @@ bool m17_lsf_check(const int8_t payload[184]);
 void m17_address(const uint8_t addr[6], char out[10]);
 // The LSF's TYPE: stream mode, voice (3200 bps), not encrypted
 bool m17_lsf_voice(const uint8_t lsf[M17_LSF_BYTES]);
+// Who speaks, from the LSF's META (extended callsign data): a repeater or hotspot sends its own callsign as the source
+// and the speaker's there. false: the LSF has none
+bool m17_lsf_originator(const uint8_t lsf[M17_LSF_BYTES], char out[10]);
 // The LSF's TYPE: packet mode (v2; or the v3 draft's)
 bool m17_lsf_packet(const uint8_t lsf[M17_LSF_BYTES]);
 

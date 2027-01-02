@@ -75,7 +75,7 @@ static struct {
 static volatile sstv_tx_status_t status;
 static volatile bool cancel;
 static volatile bool busy; // a sending from sstv_tx_send() until the overlay is released
-static volatile int job_slot;
+static volatile uint32_t job_base;
 static TaskHandle_t task;
 static StaticTask_t task_tcb;
 static StackType_t task_stack[256];
@@ -122,14 +122,14 @@ static void timer_start(void)
 }
 
 // The records the generator wants next, from the flash; false: the transmission ended meanwhile
-static bool load_ahead(int slot)
+static bool load_ahead(uint32_t base)
 {
     int k;
     while ((k = sstv_txgen_wanted(&gen)) >= 0) {
         if (!radio_is_transmitting() || cancel) {
             return false;
         }
-        if (!sstv_store_record(slot, gen.m, k, gen.rec[k & 1])) {
+        if (!sstv_store_record(base, gen.m, k, gen.rec[k & 1])) {
             memset(gen.rec[k & 1], 0x80, gen.m->record); // unreadable: grey
         }
         gen.ready[k & 1] = k + 1;
@@ -148,12 +148,12 @@ static bool channel_wide(bool *wide)
     return true;
 }
 
-static sstv_tx_result send(int slot)
+static sstv_tx_result send(uint32_t base)
 {
     sstv_slot_info info;
     bool wide;
 
-    if (!sstv_store_info(slot, &info) || !info.valid) {
+    if (!sstv_store_info(base, &info) || !info.valid) {
         return SSTV_TX_NO_IMAGE;
     }
     if (!channel_wide(&wide) || (radio_tx_check() != RADIO_TX_OK) || radio_is_transmitting()) {
@@ -176,10 +176,10 @@ static sstv_tx_result send(int slot)
     overlay_claim(OVERLAY_SSTV_TX); // the APRS receiver stopped by transmit_on(), waiting for us
     sstv_txgen_init(&gen, info.mode, wide ? sstv_tx_amp_wide : sstv_tx_amp_narrow);
     sstv_tx_result result = SSTV_TX_CANCELLED;
-    if (load_ahead(slot) && radio_fm_baseband(true)) {
+    if (load_ahead(base) && radio_fm_baseband(true)) {
         status.state = SSTV_TX_SENDING;
         timer_start();
-        while (load_ahead(slot) && irq.running) {
+        while (load_ahead(base) && irq.running) {
             status.sent = (uint16_t)sstv_txgen_progress(&gen);
             status.late = gen.late;
             if (sstv_txgen_done(&gen)) {
@@ -207,7 +207,7 @@ static void task_main(void *arg)
         if (!busy) {
             continue;
         }
-        sstv_tx_result result = send(job_slot);
+        sstv_tx_result result = send(job_base);
         status.result = result;
         status.state = SSTV_TX_IDLE;
         busy = false;
@@ -220,13 +220,13 @@ void sstv_tx_init(void)
                              task_stack, &task_tcb);
 }
 
-bool sstv_tx_send(int slot)
+bool sstv_tx_send(uint32_t base)
 {
-    if (busy || !task || (slot < 0) || (slot >= SSTV_SLOTS)) {
+    if (busy || !task) {
         return false;
     }
     cancel = false;
-    job_slot = slot;
+    job_base = base;
     busy = true;
     status.sendings++;
     xTaskNotifyGive(task);

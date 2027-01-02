@@ -39,10 +39,10 @@
 #include "custom_data.h"
 #include "keymap.h"
 
-#define KEYMAP_VERSION   11 // 2: KEYMAP_FM_RADIO, 3: KEYMAP_SCAN, 4: KEYMAP_SCAN_DOWN, 5: the APRS keys, 7: SK1 + 3,
+#define KEYMAP_VERSION   12 // 2: KEYMAP_FM_RADIO, 3: KEYMAP_SCAN, 4: KEYMAP_SCAN_DOWN, 5: the APRS keys, 7: SK1 + 3,
                             // 8: KEYMAP_LOCK, 9: KEYMAP_LOCK on SK1 held (SK2 held is a modifier: "Delete", "Close"),
                             // 10: KEYMAP_LOCK on SK1 + #, KEYMAP_UNLOCK, no side key held alone,
-                            // 11: KEYMAP_DUAL_WATCH
+                            // 11: KEYMAP_DUAL_WATCH, 12: KEYMAP_BACKLIGHT (SK1 + Right)
 #define KEYMAP_SLOTS     32 // room for more actions: a block keeps its size
 #define SIDE_KEYS        (UI_MODIFIER_SK1 | UI_MODIFIER_SK2)
 #define NO_KEY           {UI_KEY_COUNT, 0, 0, 0}
@@ -91,6 +91,7 @@ static const action_t actions[KEYMAP_ACTIONS] = {
     [KEYMAP_DUAL_WATCH] = {TEXT_DUAL_WATCH, BOTH, false, {UI_KEY_RED, SK2, 0, 0}},
     [KEYMAP_TG_LIST] = {TEXT_KEY_TG_LIST, BOTH, false, NO_KEY}, // no keys: no new version (as the monitor)
     [KEYMAP_IDENTIFY] = {TEXT_IDENTIFY, KEYMAP_SCREEN_VFO, false, NO_KEY}, // the same
+    [KEYMAP_BACKLIGHT] = {TEXT_KEY_BACKLIGHT, KEYMAP_SCREEN_ALL, false, {UI_KEY_RIGHT, SK1, 0, 0}},
 };
 
 static struct {
@@ -107,6 +108,19 @@ static bool held_released;                    // and it was released: kept until
 static bool is_side(uint8_t key)
 {
     return (key == UI_KEY_SK1) || (key == UI_KEY_SK2);
+}
+
+static bool binding_used(keymap_binding_t binding, keymap_action_t except)
+{
+    for (int i = 1; i < KEYMAP_ACTIONS; i++) {
+        const keymap_binding_t *b = &stored.bindings[i];
+
+        if ((i != (int)except) && (b->key == binding.key) && (b->modifiers == binding.modifiers) &&
+            ((b->long_press != 0) == (binding.long_press != 0))) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void keymap_defaults(void)
@@ -174,6 +188,17 @@ void keymap_load(void)
     if (stored.version < 11) {
         (void)keymap_set(KEYMAP_DUAL_WATCH, actions[KEYMAP_DUAL_WATCH].binding);
     }
+    if (stored.version < 12) {
+        // The backlight key came after v11: give it SK1 + Right unless another action already has them (keymap_set()
+        // would take them from it)
+        const keymap_binding_t backlight = actions[KEYMAP_BACKLIGHT].binding;
+
+        if (binding_used(backlight, KEYMAP_BACKLIGHT)) {
+            stored.bindings[KEYMAP_BACKLIGHT] = (keymap_binding_t)NO_KEY;
+        } else {
+            (void)keymap_set(KEYMAP_BACKLIGHT, backlight);
+        }
+    }
     stored.version = KEYMAP_VERSION;
 }
 
@@ -215,6 +240,23 @@ keymap_action_t keymap_action(const ui_event_t *ev, uint8_t screen)
         held_released = false;
     }
     return action;
+}
+
+bool keymap_action_owns(keymap_action_t action, const ui_event_t *ev)
+{
+    if ((action <= KEYMAP_NONE) || (action >= KEYMAP_ACTIONS) || (ev->key >= UI_KEY_COUNT) ||
+        is_side(ev->key)) {
+        return false;
+    }
+    const keymap_binding_t *b = &stored.bindings[action];
+
+    return (b->key == ev->key) && (b->modifiers == press_modifiers[ev->key]);
+}
+
+bool keymap_side_alone(const ui_event_t *ev)
+{
+    return (ev->type == UI_EVENT_KEY_RELEASE) && is_side(ev->key) && !ev->long_press &&
+           !side_combined[ev->key - UI_KEY_SK1];
 }
 
 bool keymap_held(void)

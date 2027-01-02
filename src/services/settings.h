@@ -57,7 +57,7 @@ typedef struct {
     int16_t dual_watch_path[2]; // channel number (1 ..), -1 VFO A, -2 VFO B, 0 none
     uint16_t aprs_beaconing_settings_part2;
     uint8_t tx_power_level;
-    uint8_t tx_timeout_beep_x5_secs;
+    uint8_t tx_timeout_beep_x5_secs; // not used any more (a beep while transmitting goes on the air); kept for its place
     uint8_t beep_volume_divider;
     uint8_t mic_gain_dmr;
     uint8_t mic_gain_fm;

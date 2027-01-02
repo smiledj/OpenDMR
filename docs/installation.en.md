@@ -153,7 +153,7 @@ Worth doing first:
 - **Language**: hold the menu key (the left key under the screen) for the main menu → Options → Language, the menu
   key switches English / 中文;
 - **Your DMR ID**: Options → General options → User DMR ID (or in the CPS);
-- **Time and date**: main menu → Radio info → Time / Date (with a GPS fix the clock is set by itself: see "GPS" in
+- **Time and date**: main menu → About → Radio info → Time / Date (with a GPS fix the clock is set by itself: see "GPS" in
   the manual).
 
 Keys and screens: the [user manual](manual.en.md).
@@ -276,7 +276,7 @@ Chinese and its font are missing or incomplete: write them with the CPS (section
 
 **Which version is on the radio**
 
-Main menu → Firmware info: the first line is the version (git commit), then the build time.
+Main menu → About → Firmware info: the first line is the version (git commit), then the build time.
 
 **How long to keep the backup**
 

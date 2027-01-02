@@ -48,6 +48,7 @@
 #include <string.h>
 
 #include "widgets.h"
+#include "icons_large.h"
 #include "fonts.h"
 #include "draw.h"
 #include "codeplug.h"
@@ -58,6 +59,7 @@
 #include "sms.h"
 #include "dmr_sms.h"
 #include "text_entry.h"
+#include "text_wrap.h"
 #include "message_box.h"
 #include "tx_target.h"
 #include "lock_screen.h"
@@ -68,7 +70,6 @@
 #define READ_TEXT_Y (BODY_TOP + WIDGET_CHIP_HEIGHT + 9) // reading: the text under the chips and their separator
 #define TEXT_W      (FB_WIDTH - (2 * WIDGET_SAFE))      // writing: the text plain between the safe margins
 #define UNDERLINE_H 2                                   // writing: the accent line under the text while it has focus
-#define LINES_MAX   48          // wrapped lines of a message kept
 #define ENTRY_MAX   255         // octets typed (text_entry.c)
 
 static sms_t msg; // the message shown (512 octets: not on the UI task's stack)
@@ -109,26 +110,6 @@ static void peer_of(int box, const sms_t *m, char *out, int size)
     }
 }
 
-// how long ago: "now", "5m", "3h", "2d" (no clock: "")
-static void ago(uint32_t when, char *out, int size)
-{
-    uint32_t now = datetime_now();
-    out[0] = 0;
-    if ((when == 0) || (now < when) || !datetime_is_valid()) {
-        return;
-    }
-    uint32_t s = now - when;
-    if (s < 60) {
-        snprintf(out, (size_t)size, "<1m");
-    } else if (s < 3600) {
-        snprintf(out, (size_t)size, "%lum", (unsigned long)(s / 60));
-    } else if (s < 86400) {
-        snprintf(out, (size_t)size, "%luh", (unsigned long)(s / 3600));
-    } else {
-        snprintf(out, (size_t)size, "%lud", (unsigned long)(s / 86400));
-    }
-}
-
 // The mode's name as the chips and the rows show it
 static const char *mode_name(uint8_t mode)
 {
@@ -136,44 +117,6 @@ static const char *mode_name(uint8_t mode)
 }
 
 static const text_id_t status_text[] = {TEXT_SMS_SENDING, TEXT_SMS_SENT, TEXT_SMS_DELIVERED, TEXT_SMS_FAILED};
-
-// Word wrap: the starts and lengths (octets) of the lines of t within width; their count
-static int wrap(const char *t, const font_t *font, int32_t width, uint16_t *start, uint16_t *len, int max)
-{
-    int n = 0;
-    const char *line = t;
-    while (*line && (n < max)) {
-        const char *p = line, *space = NULL, *end = line;
-        char buf[SMS_TEXT_MAX + 1];
-        for (;;) {
-            const char *q = p;
-            uint32_t c = font_utf8_next(&q);
-            if ((c == 0) || (c == '\n')) {
-                end = p;
-                break;
-            }
-            size_t k = (size_t)(q - line);
-            memcpy(buf, line, k);
-            buf[k] = 0;
-            if ((font_text_width(font, buf) > width) && (p > line)) {
-                end = (space && (space > line)) ? space : p; // at the last space, else before this character
-                break;
-            }
-            if (c == ' ') {
-                space = p;
-            }
-            p = q;
-        }
-        start[n] = (uint16_t)(line - t);
-        len[n] = (uint16_t)(end - line);
-        n++;
-        line = end;
-        if ((*line == '\n') || (*line == ' ')) {
-            line++;
-        }
-    }
-    return n;
-}
 
 // Deleting: SK2 + the left key, in a box (the selected message) or reading one, asked first. While SK2 is held the left
 // soft key says "Delete".
@@ -310,7 +253,7 @@ static void box_draw(void)
         if (box == SMS_OUTBOX) {
             snprintf(when, sizeof(when), "%s", text(status_text[msg.status & 3]));
         } else {
-            ago(msg.time, when, sizeof(when));
+            text_ago(msg.time, when, sizeof(when));
         }
         // the text's start, one line; the mode before it (M17, APRS)
         snprintf(sub, sizeof(sub), "%s%s%.56s", (msg.mode != SMS_MODE_DMR) ? mode_name(msg.mode) : "",
@@ -327,7 +270,7 @@ static void box_draw(void)
             .sub = sub,
             .selected = ((box_first + r) == sel),
         };
-        list_view_draw_row2(LIST_VIEW_TOP + (r * LIST_VIEW_ROW2_HEIGHT), &row);
+        list_view_draw_row2(LIST_VIEW_TOP + (r * list_view_row2_height_shown()), &row);
     }
 }
 
@@ -339,7 +282,6 @@ static const ui_screen_t box_screen = {
 
 /* ---- reading ---- */
 
-static uint16_t line_start[LINES_MAX], line_len[LINES_MAX];
 static int lines, read_first, read_box, read_index;
 static const ui_screen_t compose_screen;
 
@@ -378,7 +320,7 @@ static void read_enter(void *arg)
     if (read_box == SMS_INBOX) {
         sms_mark_read(read_index);
     }
-    lines = wrap(msg.text, body_font(), FB_WIDTH - (2 * WIDGET_SAFE), line_start, line_len, LINES_MAX);
+    lines = text_wrap(msg.text, body_font(), FB_WIDTH - (2 * WIDGET_SAFE));
 }
 
 static bool read_handle(const ui_event_t *ev)
@@ -456,7 +398,7 @@ static void read_draw(void)
     int32_t limit = FB_WIDTH - WIDGET_SAFE;
     int32_t x = WIDGET_SAFE;
 
-    ago(msg.time, when, sizeof(when));
+    text_ago(msg.time, when, sizeof(when));
     if (when[0]) {
         draw_text(limit, BODY_TOP + ((WIDGET_CHIP_HEIGHT - font_roboto17.line_height) / 2), when, &font_roboto17,
                   FONT_ALIGN_RIGHT, THEME_COLOUR_TEXT_LABEL);
@@ -478,8 +420,8 @@ static void read_draw(void)
     int32_t y = READ_TEXT_Y;
     for (int i = read_first; (i < lines) && (i < (read_first + read_rows())); i++) {
         char line[SMS_TEXT_MAX + 1];
-        memcpy(line, &msg.text[line_start[i]], line_len[i]);
-        line[line_len[i]] = 0;
+        memcpy(line, &msg.text[text_wrap_start[i]], text_wrap_length[i]);
+        line[text_wrap_length[i]] = 0;
         draw_text(WIDGET_SAFE, y, line, body_font(), FONT_ALIGN_LEFT, THEME_COLOUR_TEXT);
         y += body_font()->line_height;
     }
@@ -498,13 +440,28 @@ static char to_text[24];
 static int focus; // 0 the To row, 1 the text
 static bool compose_dmr;
 static uint8_t compose_mode; // SMS_MODE_xxx the channel sends in
+static bool call_chosen;     // # set the call: the ID typed doesn't change it any more
 static const ui_pick_list_t presets_pick;
+
+// The call to an ID typed: as the contacts have it; else one of 7 digits is a radio, a shorter one a talk group (#864)
+static bool is_talk_group(uint32_t id)
+{
+    if (codeplug_contact_find(id, CODEPLUG_CALL_GROUP, 0) != 0) {
+        return true;
+    }
+    return (codeplug_contact_find(id, CODEPLUG_CALL_PRIVATE, 0) == 0) && (id < 1000000);
+}
 
 // a message's destination from the To row
 static void to_from_entry(void)
 {
     if (compose_dmr) {
-        compose.id = (uint32_t)strtoul(to_text, NULL, 10);
+        uint32_t id = (uint32_t)strtoul(to_text, NULL, 10);
+
+        if ((id != compose.id) && !call_chosen) {
+            compose.group = is_talk_group(id);
+        }
+        compose.id = id;
     } else {
         snprintf(compose.peer, sizeof(compose.peer), "%s", to_text);
     }
@@ -515,6 +472,7 @@ static void compose_enter(void *arg)
     if (!arg) { // back on top (from the quick texts)
         return;
     }
+    call_chosen = false;
     if (arg != (void *)&compose) { // a new message: to the channel's own (DMR: its TG or private call; M17: all)
         static char draft[sizeof(compose.text)]; // Write message: the text not sent yet back (#370)
 
@@ -615,6 +573,7 @@ static bool compose_handle(const ui_event_t *ev)
             ui_push(&pick_list_screen, (void *)&presets_pick);
         } else if (compose_dmr) {
             compose.group = !compose.group; // a talk group or a radio
+            call_chosen = true;
         }
         return true;
     }
@@ -671,12 +630,12 @@ static void compose_draw(void)
     static char shown[ENTRY_MAX + 2];
     size_t pos = focus ? entry_text.pos : strlen(compose.text);
     snprintf(shown, sizeof(shown), "%.*s%s%s", (int)pos, compose.text, focus ? "|" : "", &compose.text[pos]);
-    int n = wrap(shown, body_font(), TEXT_W, line_start, line_len, LINES_MAX);
-    int32_t top = LIST_VIEW_TOP + LIST_VIEW_ROW_HEIGHT + 6, bottom = BODY_BOTTOM - 22;
+    int n = text_wrap(shown, body_font(), TEXT_W);
+    int32_t top = LIST_VIEW_TOP + list_view_row_height_shown() + 6, bottom = BODY_BOTTOM - 22;
     int rows = (bottom - top - 8) / body_font()->line_height;
     int cursor_line = 0;
     for (int i = 0; i < n; i++) {
-        if ((line_start[i] <= pos) && (pos <= (size_t)(line_start[i] + line_len[i]))) {
+        if ((text_wrap_start[i] <= pos) && (pos <= (size_t)(text_wrap_start[i] + text_wrap_length[i]))) {
             cursor_line = i;
         }
     }
@@ -691,13 +650,13 @@ static void compose_draw(void)
     int32_t y = top + 4;
     for (int i = first; (i < n) && (i < (first + rows)); i++) {
         char line[ENTRY_MAX + 2];
-        memcpy(line, &shown[line_start[i]], line_len[i]);
-        line[line_len[i]] = 0;
+        memcpy(line, &shown[text_wrap_start[i]], text_wrap_length[i]);
+        line[text_wrap_length[i]] = 0;
         draw_text(WIDGET_SAFE, y, line, body_font(), FONT_ALIGN_LEFT, THEME_COLOUR_TEXT);
         y += body_font()->line_height;
     }
-    draw_text_fitted(WIDGET_SAFE, bottom + 2, text(TEXT_SMS_HINT_KEYS), &font_roboto14, TEXT_W,
-                     THEME_COLOUR_TEXT_LABEL);
+    text_id_t hint = (compose_dmr && (focus == 0)) ? TEXT_SMS_HINT_TO : TEXT_SMS_HINT_KEYS;
+    draw_text_fitted(WIDGET_SAFE, bottom + 2, text(hint), &font_roboto14, TEXT_W, THEME_COLOUR_TEXT_LABEL);
 }
 
 static const ui_screen_t compose_screen = {
@@ -800,10 +759,18 @@ static const ui_item_t sms_menu_items[] = {
     {TEXT_SMS_PRESETS, ICONS_CHANNEL, UI_ITEM_CUSTOM, &presets_item, NULL},
 };
 
+static const uint8_t sms_menu_icons[] = {
+    ICONS_LARGE_INBOX,
+    ICONS_LARGE_OUTBOX,
+    ICONS_LARGE_WRITE,
+    ICONS_LARGE_PRESETS,
+};
+
 static const ui_list_t sms_menu = {
     .title = TEXT_SMS,
     .items = sms_menu_items,
     .count = sizeof(sms_menu_items) / sizeof(sms_menu_items[0]),
+    .large_icons = sms_menu_icons,
 };
 
 static void entry_format(char *buffer, size_t size)
@@ -816,12 +783,25 @@ static void entry_format(char *buffer, size_t size)
     }
 }
 
-static void entry_open(void)
+void sms_screen_open(void)
 {
     ui_push(&list_screen, (void *)&sms_menu);
 }
 
-const ui_custom_t sms_menu_entry = {.format = entry_format, .select = entry_open};
+void sms_screen_write_aprs(const char *call)
+{
+    if (sms_channel_mode() != SMS_MODE_APRS) {
+        ui_key_beep(SOUND_ERROR);
+        ui_notify(TEXT_SMS, TEXT_SMS_NO_APRS, UI_NOTICE_ERROR, 3000);
+        return;
+    }
+    memset(&compose, 0, sizeof(compose));
+    compose.mode = SMS_MODE_APRS;
+    snprintf(compose.peer, sizeof(compose.peer), "%s", call);
+    ui_push(&compose_screen, (void *)&compose);
+}
+
+const ui_custom_t sms_menu_entry = {.format = entry_format, .select = sms_screen_open};
 
 // The new message's notice: its left key reads it (the newest of the inbox); not while the keypad is locked
 static void notice_read(void)

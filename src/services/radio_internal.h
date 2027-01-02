@@ -99,6 +99,7 @@ typedef struct {
     bool ssbs_running;             // USB / LSB received through the CPU (ssb_radio.c)
     bool ident_running;            // the mode identification receiver runs (ident_radio.c)
     bool tetra_running;            // the TETRA receiver runs (tetra_radio.c)
+    bool acars_running;            // the ACARS receiver runs, on an AM channel (acars_radio.c)
     volatile bool is_transmitting;
     // The backend of each kind of transmission: the PTT's is the channel's (apply_channel(), never while
     // transmitting), the beacon's and the data burst's set once (radio_init())

@@ -31,8 +31,8 @@
  * the caller ("callsign first name"), under it the talk group or the private call and the timeslot (M17, YSF, D-STAR:
  * the mode and the destination), on the right how long ago. A caller whose call carried a position shows the distance and direction from ours after the timeslot
  * (position.c). UP / DOWN move (with SK2: to the first / the last), the left key transmits to that talk group from now
- * on (with SK2: a private call to the caller; a callsign mode's caller: nothing), held: the page of a caller with a
- * position (aprs_station.h, #739), # held clears the list. Again once a minute (the times) and when the
+ * on (with SK2: a private call to the caller; a callsign mode's caller: nothing), held: a DMR caller's actions (call
+ * alert, radio check: #771, its position), the page of another caller with a position (aprs_station.h, #739), # held clears the list. Again once a minute (the times) and when the
  * list changes (UI_DATA_LAST_HEARD). Nothing is heard until the DMR receive comes: "List empty".
  * Opened from the APRS menu (arg LAST_HEARD_SCREEN_APRS): the APRS stations only, "Stations heard"; # held clears
  * nothing there (the list is shared with the calls).
@@ -59,7 +59,7 @@
 static last_heard_entry_t entry; // 80 bytes: not on the UI task stack
 static uint32_t own_id;
 static int first; // the entry on the top row
-static bool green_down; // the left key pressed on a caller with a position: its release or its long press decides
+static bool green_down; // the left key pressed on a caller with more to do: its release or its long press decides
 static bool only_aprs; // the APRS stations only (the rows: their places among them)
 // The caller selected with the keys (or on opening), found again when a call reorders the list (last_heard_find())
 static struct {
@@ -150,7 +150,8 @@ static void enter(void *arg)
 
 static void select_for_tx(int32_t selected, bool private_call)
 {
-    if (!row_get(selected, &entry) || last_heard_is_callsign(&entry)) {
+    if (!row_get(selected, &entry) || last_heard_is_callsign(&entry) ||
+        (last_heard_mode(&entry) == CODEPLUG_MODE_TETRA)) { // its groups are no talk groups, and nothing is sent there
         return;
     }
 
@@ -160,6 +161,50 @@ static void select_for_tx(int32_t selected, bool private_call)
     contacts_set_tx(id, pc, ((entry.timeslot <= 1) ? (entry.timeslot + 1) : 0));
     ui_home();
 }
+
+/* A DMR caller's actions (the left key held): call_alert.h, its position's page */
+
+enum { ACTION_ALERT, ACTION_CHECK, ACTION_POSITION };
+
+static uint32_t acted_id; // the caller (the list may move under it)
+static bool acted_position;
+
+static bool is_dmr(const last_heard_entry_t *e)
+{
+    return last_heard_mode(e) == CODEPLUG_MODE_DMR;
+}
+
+static int actions_count(void)
+{
+    return acted_position ? (ACTION_POSITION + 1) : ACTION_POSITION;
+}
+
+static void actions_name(int index, char *buffer, size_t size)
+{
+    static const text_id_t names[] = {TEXT_CALL_ALERT, TEXT_RADIO_CHECK, TEXT_CALLER_POSITION};
+
+    snprintf(buffer, size, "%s", text(names[index]));
+}
+
+static void actions_pick(int index)
+{
+    if (index == ACTION_POSITION) {
+        if (last_heard_get(last_heard_find(acted_id, 0, NULL), &entry)) {
+            aprs_station_open(&entry);
+        }
+        return;
+    }
+    contacts_ask((index == ACTION_ALERT) ? DMR_CSBK_ALERT : DMR_CSBK_CHECK, acted_id);
+    ui_pop();
+}
+
+static const ui_pick_list_t actions_list = {
+    .title = TEXT_LAST_HEARD,
+    .icon = ICONS_COUNT,
+    .count = actions_count,
+    .name = actions_name,
+    .pick = actions_pick,
+};
 
 static bool handle(const ui_event_t *ev)
 {
@@ -201,7 +246,7 @@ static bool handle(const ui_event_t *ev)
                 aprs_station_open(&entry); // its details
                 return false;
             }
-            if (!sk2 && row_get(*selected, &entry) && entry.has_location) {
+            if (!sk2 && row_get(*selected, &entry) && (entry.has_location || is_dmr(&entry))) {
                 green_down = true;
                 return false;
             }
@@ -214,8 +259,14 @@ static bool handle(const ui_event_t *ev)
         green_down = false;
         if (ev->type == UI_EVENT_KEY_RELEASE) {
             select_for_tx(*selected, false);
-        } else if (row_get(*selected, &entry) && entry.has_location) {
-            aprs_station_open(&entry);
+        } else if (row_get(*selected, &entry)) {
+            if (is_dmr(&entry)) {
+                acted_id = entry.id;
+                acted_position = entry.has_location;
+                ui_push(&pick_list_screen, (void *)&actions_list);
+            } else if (entry.has_location) {
+                aprs_station_open(&entry);
+            }
         }
         return false;
     }
@@ -251,6 +302,12 @@ static void draw_row(int row, const last_heard_entry_t *e, bool selected, uint32
         } else {
             length = snprintf(sub, sizeof(sub), "%s %lu", text(TEXT_PRIVATE_CALL), (unsigned long)called);
         }
+    } else if (last_heard_mode(e) == CODEPLUG_MODE_TETRA) {
+        length = snprintf(sub, sizeof(sub), "TETRA%s", (e->timeslot == LAST_HEARD_TS_TETRA_DM) ? " DMO" : "");
+        if (called != 0) {
+            length += snprintf(&sub[length], sizeof(sub) - (size_t)length, "  %s %lu", text(TEXT_TG),
+                               (unsigned long)called);
+        }
     } else {
         length = snprintf(sub, sizeof(sub), "%s %lu", text(TEXT_TG), (unsigned long)called);
     }
@@ -275,7 +332,7 @@ static void draw_row(int row, const last_heard_entry_t *e, bool selected, uint32
         .selected = selected,
     };
 
-    list_view_draw_row2(LIST_VIEW_TOP + (row * LIST_VIEW_ROW2_HEIGHT), &data);
+    list_view_draw_row2(LIST_VIEW_TOP + (row * list_view_row2_height_shown()), &data);
 }
 
 static void draw(void)

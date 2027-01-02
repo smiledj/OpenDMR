@@ -216,6 +216,12 @@ SECTIONS
 		. = ALIGN(0x4) ;
 		__tetra_ram_end = . ;
 	}
+	/* The ACARS receiver (services/acars_radio.c, OVERLAY_ACARS): the same */
+	.acars_rx ADDR(.vocoder_overlay) (NOLOAD) : {
+		*(.acars_bss*)
+		. = ALIGN(0x4) ;
+		__acars_ram_end = . ;
+	}
 	/* The SSTV sender (services/sstv_tx.c, OVERLAY_SSTV_TX): the same, the generator and its records */
 	.sstv_tx ADDR(.vocoder_overlay) (NOLOAD) : {
 		*(.sstv_tx_bss*)
@@ -263,6 +269,7 @@ SECTIONS
     ASSERT(__ident_ram_end <= __update_area_end, "The mode identification receiver does not fit in its RAM")
     ASSERT(__sstv_tx_ram_end <= __update_area_end, "The SSTV sender does not fit in its RAM")
     ASSERT(__tetra_ram_end <= __update_area_end, "The TETRA receiver does not fit in its RAM")
+    ASSERT(__acars_ram_end <= __update_area_end, "The ACARS receiver does not fit in its RAM")
     ASSERT(__update_area_end <= _estartstack - 0x1000, "The update area leaves less than 4 KB for the start stack")
     ASSERT(__vocoder_ram_end <= _estartstack - 0x1000, "Our vocoder leaves less than 4 KB for the start stack")
     ASSERT(LOADADDR(.vocoder_overlay) >= ORIGIN(FWDATA) && __fwdata_end <= ORIGIN(FWDATA) + LENGTH(FWDATA),

@@ -439,7 +439,7 @@ static void transmit(void)
         if (ending) {
             memset(pcm, 0, sizeof(pcm)); // silence to the end of the frame of 4
             frame = true;
-        } else if (sound_mic_take(&pcm[80 * halves])) {
+        } else if (sound_voice_take(&pcm[80 * halves])) {
             if (++halves == 2) {
                 halves = 0;
                 frame = true;

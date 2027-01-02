@@ -48,7 +48,7 @@ void spi0_init(void) {}
 void spi0_write(const uint8_t *data, uint32_t size)
 {
     if (command == 0x02) { // page program
-        assert(enabled && (size == FLASH_PAGE_SIZE) && ((address % size) == 0));
+        assert(enabled && (((address % FLASH_PAGE_SIZE) + size) <= FLASH_PAGE_SIZE)); // not past its page's end
         if (powered()) {
             for (unsigned i = 0; i < size; i++) {
                 flashsim_memory[address + i] &= data[i];

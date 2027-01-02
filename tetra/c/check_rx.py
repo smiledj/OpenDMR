@@ -3,7 +3,8 @@ the cell's SYNC and SYSINFO decoded from a clean signal, at 15 dB SNR, inverted,
 signal is gone for 3 s; a group call (tetra_mac.c, tetra_codec.c): found from its set-up, its speech frames decoded
 bit for bit, its talker and its release; at 12 dB; end-to-end encrypted (nothing decoded); found by its speech alone
 (late entry); on a cell that offers air interface encryption, only a call known to be clear; the same for direct mode
-calls (tetra_dmo_tx.py), a data call (nothing decoded), and a cell's call after a direct mode one. Built with the PC's
+calls (tetra_dmo_tx.py), a data call (nothing decoded), and a cell's call after a direct mode one; a second group
+call set up during a call: which one is kept. Built with the PC's
 gcc (GCC=... for another one), nothing written in the tree.
 
   python tetra/c/check_rx.py
@@ -73,6 +74,7 @@ def calls(exe, env, tmp):
     # (name, tetra_tx.py options, the call line wanted, its end wanted (clear / encrypted; None: no release sent),
     # decoded frames: 'all' bit exact, 'tail' the last ones sent bit exact, 'head' the first ones, not past
     # the middle, bit exact, a fraction at least, or 0)
+    private = 'id 77 to 2620002 from 2620001, timeslots 0x2, set up\n'
     cases = (('call', [], 'id 77 to 1001 from 2620001, timeslots 0x2, set up\n', 'clear', 'all'),
              ('call 12 dB', ['--snr', '12'], 'id 77 to 1001 from 2620001, timeslots 0x2, set up\n', 'clear', 0.9),
              ('encrypted', ['--e2e'], 'id 77 to 1001 from 2620001, timeslots 0x2, set up, encrypted\n', 'encrypted',
@@ -87,12 +89,24 @@ def calls(exe, env, tmp):
              ('aie, set-up encrypted', ['--aie', '--setup-enc'],
               'id 0 to 0 from 0, timeslots 0x2, found by its speech, encrypted\n', None, 0),
              ('aie, taken', ['--aie', '--taken'], 'id 77 to 1001 from 2620001, timeslots 0x2, set up\n', 'encrypted',
-              'head'))
+              'head'),
+             # individual calls: a set-up without a channel, which comes when the call is answered
+             ('private', ['--private', 'ack+connect'], private, 'clear', 'all'),
+             ('private, caller first', ['--private', 'connect+ack'], private, 'clear', 'all'),
+             ('private, called here', ['--private', 'ack'], private, 'clear', 'all'),
+             ('private, rings', ['--call', '6', '--ring', '4', '--private', 'ack'], private, 'clear', 'all'),
+             ('private, aie', ['--aie', '--call', '6', '--ring', '4', '--private', 'ack+connect'], private, 'clear',
+              'all'),
+             ('private, aie, caller first', ['--aie', '--private', 'connect+ack'], private, 'clear', 'all'),
+             ('private, e2e', ['--e2e', '--private', 'ack+connect'], private[:-1] + ', encrypted\n', 'encrypted', 0),
+             # one ringing while a group call is heard
+             ('call, another rings', ['--rings'], 'id 77 to 1001 from 2620001, timeslots 0x2, set up\n', 'clear',
+              'all'))
 
     def one(case):
         name, opts, want_call, want_end, want_frames = case
-        raw, sent_path, got_path = (os.path.join(tmp, name.replace(' ', '_') + x) for x in ('.raw', '.sent', '.got'))
-        subprocess.run([sys.executable, '-B', TX, 'disc', raw, '9', '--call', '1.5', '--call-frames', str(CALL_FRAMES),
+        raw, sent_path, got_path = (os.path.join(tmp, name.replace(' ', '_').replace(',', '') + x) for x in ('.raw', '.sent', '.got'))
+        subprocess.run([sys.executable, '-B', TX, 'disc', raw, '13' if '6' in opts else '9', '--call', '1.5', '--call-frames', str(CALL_FRAMES),
                         '--frames-out', sent_path, '--seed', '5', *opts], check=True, capture_output=True)
         out, got = run(exe, env, raw, '256', os.path.splitext(raw)[0] + '.pcm', got_path)
         sent = np.fromfile(sent_path, np.uint8).reshape(-1, 274)
@@ -100,7 +114,9 @@ def calls(exe, env, tmp):
         wrong = []
         if not re.search(r'call at [\d.]+ s: ' + re.escape(want_call), out):
             wrong.append('the call')
-        if want_end and not re.search(r'call ended at [\d.]+ s, talker was 2620002, ' + want_end, out):
+        # the last to talk: the called party, or the calling one again (told so under its own call identifier)
+        last = '2620001' if 'connect' in ' '.join(opts) else '2620002'
+        if want_end and not re.search(r'call ended at [\d.]+ s, talker was %s, ' % last + want_end, out):
             wrong.append('its end')
         if want_frames == 'all':
             if dec.shape != sent.shape or not np.array_equal(dec, sent):
@@ -120,7 +136,44 @@ def calls(exe, env, tmp):
         return name, out, wrong
 
     bad = 0
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(min(8, os.cpu_count() or 4)) as pool:
+        for name, out, wrong in pool.map(one, cases):
+            print('%-10s %s' % (name, 'ok' if not wrong else 'WRONG ' + ', '.join(wrong)))
+            print('    ' + out.strip().splitlines()[-1])
+            bad += bool(wrong)
+    return bad
+
+
+def two_calls(exe, env, tmp):
+    """a second group call set up during a call: how many cases went wrong"""
+    # (name, tetra_tx.py options, the group the radio's filter takes (0: all), the call kept: the first one, its speech
+    # decoded bit exact ('all'), or not looked at (None); else the second one takes its place)
+    cases = (('2nd, other timeslot', ['--second', 'slot'], 0, True, 'all'),
+             ('2nd, other carrier', ['--second', 'carrier'], 0, True, 'all'),
+             ('2nd, aie, carrier', ['--aie', '--second', 'carrier'], 0, True, 'all'),
+             ('2nd, late entry', ['--late', '--second', 'carrier'], 0, True, None),
+             ('2nd, filtered out', ['--second', 'slot'], 1001, True, 'all'),
+             ('2nd, first filtered', ['--second', 'slot'], 2002, False, None),
+             ('2nd, first e2e', ['--e2e', '--second', 'slot'], 0, False, None),
+             ('2nd, channel given', ['--second', 'channel'], 0, False, None))
+
+    def one(case):
+        name, opts, group, kept, want_frames = case
+        raw, sent_path, got_path = (os.path.join(tmp, name.replace(' ', '_').replace(',', '') + x)
+                                    for x in ('.raw', '.sent', '.got'))
+        subprocess.run([sys.executable, '-B', TX, 'disc', raw, '9', '--call', '1.5', '--call-frames', str(CALL_FRAMES),
+                        '--frames-out', sent_path, '--seed', '5', *opts], check=True, capture_output=True)
+        out, _ = run(exe, env, raw, '256', os.path.splitext(raw)[0] + '.pcm', got_path, str(group))
+        wrong = []
+        if ('id 82 to 2002' in out) == kept:
+            wrong.append('the second call ' + ('taken' if kept else 'not taken'))
+        if want_frames == 'all':
+            if not np.array_equal(np.fromfile(got_path, np.uint8), np.fromfile(sent_path, np.uint8)):
+                wrong.append('frames')
+        return name, out, wrong
+
+    bad = 0
+    with ThreadPoolExecutor(min(8, os.cpu_count() or 4)) as pool:
         for name, out, wrong in pool.map(one, cases):
             print('%-10s %s' % (name, 'ok' if not wrong else 'WRONG ' + ', '.join(wrong)))
             print('    ' + out.strip().splitlines()[-1])
@@ -172,7 +225,7 @@ def direct(exe, env, tmp):
         return name, out, wrong
 
     bad = 0
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(min(8, os.cpu_count() or 4)) as pool:
         for name, out, wrong in pool.map(one, cases):
             print('%-10s %s' % (name, 'ok' if not wrong else 'WRONG ' + ', '.join(wrong)))
             print('    ' + out.strip().splitlines()[-1])
@@ -220,6 +273,7 @@ def main():
             print('    ' + out.strip().splitlines()[-1])
             bad += bool(wrong)
         bad += calls(exe, env, tmp)
+        bad += two_calls(exe, env, tmp)
         bad += direct(exe, env, tmp)
         return 1 if bad else 0
     finally:

@@ -844,7 +844,7 @@ static void transmit(void)
                 memset(mic, 0, sizeof(mic));
                 frame = true;
             }
-        } else if (sound_mic_take(&mic[80 * halves])) {
+        } else if (sound_voice_take(&mic[80 * halves])) {
             p25_tx_stats[3]++;
             if (++halves == 2) {
                 halves = 0;

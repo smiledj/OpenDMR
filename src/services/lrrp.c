@@ -54,10 +54,11 @@
 #define TOKEN_RESULT         0x37u // a uintvar
 #define TOKEN_RESULT_OK      0x38u // no fields
 #define TOKEN_CIRCLE_2D      0x51u // latitude, longitude, radius (ufloatvar)
-#define TOKEN_CIRCLE_3D      0x54u // latitude, longitude, radius, altitude, altitude accuracy (ufloatvars)
+#define TOKEN_CIRCLE_3D      0x54u // latitude, longitude, radius, altitude (signed), altitude accuracy (ufloatvars)
+#define TOKEN_CIRCLE_3D_B    0x55u // the same: what aprs_dmr.c sends
 #define TOKEN_DIRECTION      0x56u // one octet, degrees / 2
 #define TOKEN_POINT_2D       0x66u // latitude, longitude
-#define TOKEN_POINT_3D       0x69u // latitude, longitude, altitude (ufloatvar)
+#define TOKEN_POINT_3D       0x69u // latitude, longitude, altitude (signed)
 #define TOKEN_SPEED_HOR      0x6Cu // ufloatvar, m/s
 
 typedef struct {
@@ -108,6 +109,21 @@ static uint32_t read_ufloatvar128(reader_t *r)
     uint32_t fraction = read_uintvar(r) & 0x7Fu;
 
     return (whole > (UINT32_MAX >> 7)) ? UINT32_MAX : ((whole << 7) | fraction);
+}
+
+// a height in whole metres: as a ufloatvar, but bit 6 of the first octet is the sign
+static int32_t read_height(reader_t *r)
+{
+    uint32_t v = read_octet(r);
+    bool negative = (v & 0x40u) != 0;
+    uint32_t whole = v & 0x3Fu;
+
+    while ((v & 0x80u) && !r->error) {
+        v = read_octet(r);
+        whole = (whole > (UINT32_MAX >> 9)) ? whole : ((whole << 7) | (v & 0x7Fu));
+    }
+    (void)read_uintvar(r); // the fraction
+    return negative ? -(int32_t)whole : (int32_t)whole;
 }
 
 // a raw coordinate to 1/100000 degree, rounded: n / 2^shift of the full range (9000000 or 36000000)
@@ -218,11 +234,12 @@ bool lrrp_decode(const uint8_t *doc, int length, lrrp_report_t *out)
                 break;
             case TOKEN_CIRCLE_2D:
             case TOKEN_CIRCLE_3D:
+            case TOKEN_CIRCLE_3D_B:
                 read_position(&r, out);
                 out->radius_m = read_ufloatvar128(&r) >> 7;
                 out->has |= LRRP_HAS_RADIUS;
-                if (token == TOKEN_CIRCLE_3D) {
-                    out->altitude_m = read_ufloatvar128(&r) >> 7;
+                if (token != TOKEN_CIRCLE_2D) {
+                    out->altitude_m = read_height(&r);
                     (void)read_ufloatvar128(&r); // the altitude's accuracy
                     out->has |= LRRP_HAS_ALTITUDE;
                 }
@@ -231,7 +248,7 @@ bool lrrp_decode(const uint8_t *doc, int length, lrrp_report_t *out)
             case TOKEN_POINT_3D:
                 read_position(&r, out);
                 if (token == TOKEN_POINT_3D) {
-                    out->altitude_m = read_ufloatvar128(&r) >> 7;
+                    out->altitude_m = read_height(&r);
                     out->has |= LRRP_HAS_ALTITUDE;
                 }
                 break;

@@ -48,6 +48,8 @@
 #include "gps_screen.h"
 #include "satellite_screen.h"
 #include "sstv_screen.h"
+#include "acars_screen.h"
+#include "weather_screen.h"
 #include "calibration.h"
 #include "freq_cal_screen.h"
 #include "lock_screen.h"
@@ -55,6 +57,8 @@
 #include "sms_screen.h"
 #include "key_settings.h"
 #include "menus.h"
+#include "icons_large.h"
+#include "widgets.h"
 #include "lockouts.h"
 
 #define TIMEZONE_UTC      64   // timezone: lower 7 bits, quarters of an hour from UTC - 64
@@ -366,6 +370,24 @@ static const ui_custom_t own_position = {
     .is_bool = true,
 };
 
+// The signal in dBm at the right of the S meter (s_meter.c, #843); off: the bar has its room
+static void signal_dbm_format(char *buffer, size_t size)
+{
+    snprintf(buffer, size, "%s", text(extra_options_signal_dbm() ? TEXT_ON : TEXT_OFF));
+}
+
+static void signal_dbm_change(int direction, uint8_t modifiers)
+{
+    (void)modifiers;
+    extra_options_set_signal_dbm(direction > 0);
+}
+
+static const ui_custom_t signal_dbm = {
+    .format = signal_dbm_format,
+    .change = signal_dbm_change,
+    .is_bool = true,
+};
+
 // Channels with only their name (and zone, talk group...), without the RX / TX frequencies: Off, in Dual Watch only
 // (the single channel screen has room for them, #252), or All (the channel screen too). The VFO keeps its own
 // frequency: there is nothing to tune without it.
@@ -422,27 +444,28 @@ static const ui_custom_t style = {
 };
 
 static const ui_item_t display_options_items[] = {
-    {TEXT_BRIGHTNESS, ICONS_COUNT, UI_ITEM_NUMBER, &brightness_day, NULL},
+    {TEXT_BRIGHTNESS, ICONS_COUNT, UI_ITEM_NUMBER, &brightness_day, NULL, TEXT_BRIGHTNESS},
     {TEXT_BRIGHTNESS_NIGHT, ICONS_COUNT, UI_ITEM_NUMBER, &brightness_night, NULL},
     {TEXT_BRIGHTNESS_OFF, ICONS_COUNT, UI_ITEM_NUMBER, &brightness_off, NULL},
     {TEXT_MODE, ICONS_COUNT, UI_ITEM_CHOICE, &backlight_mode, NULL},
     {TEXT_BACKLIGHT_TIMEOUT, ICONS_COUNT, UI_ITEM_NUMBER, &backlight_timeout, NULL},
     {TEXT_AUTO_NIGHT, ICONS_COUNT, UI_ITEM_BIT, &auto_night, NULL},
-    {TEXT_LEDS, ICONS_COUNT, UI_ITEM_BIT, &leds, NULL},
+    {TEXT_LEDS, ICONS_COUNT, UI_ITEM_BIT, &leds, NULL, TEXT_LEDS},
     {TEXT_STANDBY_LED, ICONS_COUNT, UI_ITEM_CUSTOM, &standby_led, NULL},
-    {TEXT_AUTO_TIMEZONE, ICONS_COUNT, UI_ITEM_CUSTOM, &auto_timezone, NULL},
-    {TEXT_TIMEZONE, ICONS_COUNT, UI_ITEM_CUSTOM, &timezone, NULL},
-    {TEXT_TIME, ICONS_COUNT, UI_ITEM_CUSTOM, &time_shown, NULL},
-    {TEXT_CALLER_PLACE, ICONS_COUNT, UI_ITEM_CUSTOM, &caller_place, NULL},
-    {TEXT_P25_ID_LOOKUP, ICONS_COUNT, UI_ITEM_CUSTOM, &p25_lookup, NULL},
-    {TEXT_DTMF_RX, ICONS_COUNT, UI_ITEM_CUSTOM, &dtmf_rx, NULL},
-    {TEXT_SHOW_RECENT_CALLERS, ICONS_COUNT, UI_ITEM_CUSTOM, &recent_callers, NULL},
-    {TEXT_SHOW_DISTANCE, ICONS_COUNT, UI_ITEM_CUSTOM, &show_distance, NULL},
-    {TEXT_OWN_POSITION, ICONS_COUNT, UI_ITEM_CUSTOM, &own_position, NULL},
-    {TEXT_HIDE_FREQUENCY, ICONS_COUNT, UI_ITEM_CUSTOM, &hide_frequency, NULL},
+    {TEXT_THEME, ICONS_COUNT, UI_ITEM_CUSTOM, &theme_item, NULL, TEXT_GROUP_LOOK},
     {TEXT_STYLE, ICONS_COUNT, UI_ITEM_CUSTOM, &style, NULL},
     {TEXT_FONT_SIZE, ICONS_COUNT, UI_ITEM_CUSTOM, &font_size, NULL},
-    {TEXT_THEME, ICONS_COUNT, UI_ITEM_CUSTOM, &theme_item, NULL},
+    {TEXT_HIDE_FREQUENCY, ICONS_COUNT, UI_ITEM_CUSTOM, &hide_frequency, NULL, TEXT_GROUP_HOME},
+    {TEXT_OWN_POSITION, ICONS_COUNT, UI_ITEM_CUSTOM, &own_position, NULL},
+    {TEXT_SHOW_DISTANCE, ICONS_COUNT, UI_ITEM_CUSTOM, &show_distance, NULL},
+    {TEXT_SIGNAL_DBM, ICONS_COUNT, UI_ITEM_CUSTOM, &signal_dbm, NULL},
+    {TEXT_CALLER_PLACE, ICONS_COUNT, UI_ITEM_CUSTOM, &caller_place, NULL, TEXT_GROUP_CALLS},
+    {TEXT_SHOW_RECENT_CALLERS, ICONS_COUNT, UI_ITEM_CUSTOM, &recent_callers, NULL},
+    {TEXT_P25_ID_LOOKUP, ICONS_COUNT, UI_ITEM_CUSTOM, &p25_lookup, NULL},
+    {TEXT_DTMF_RX, ICONS_COUNT, UI_ITEM_CUSTOM, &dtmf_rx, NULL},
+    {TEXT_TIME, ICONS_COUNT, UI_ITEM_CUSTOM, &time_shown, NULL, TEXT_TIME},
+    {TEXT_TIMEZONE, ICONS_COUNT, UI_ITEM_CUSTOM, &timezone, NULL},
+    {TEXT_AUTO_TIMEZONE, ICONS_COUNT, UI_ITEM_CUSTOM, &auto_timezone, NULL},
 };
 
 static const ui_list_t display_options = {
@@ -451,30 +474,39 @@ static const ui_list_t display_options = {
     .count = sizeof(display_options_items) / sizeof(display_options_items[0]),
 };
 
-/* Language: English and the language files written by the CPS (language.c), each named in its own language */
+/* Language: English and the language files written by the CPS (language.c), each named in its own language; picked from
+   a list */
 
-static void language_format(char *buffer, size_t size)
+static int languages_count(void)
 {
-    snprintf(buffer, size, "%s", language_name(language_get()));
+    return language_count();
 }
 
-static void language_change(int direction, uint8_t modifiers)
+static int languages_current(void)
 {
-    uint8_t language = language_get();
-    uint8_t count = language_count();
-
-    (void)modifiers;
-    if (direction > 0) {
-        language = (language + 1) % count;
-    } else {
-        language = (language == 0) ? (count - 1) : (language - 1);
-    }
-    language_set(language);
+    return language_get();
 }
 
-static const ui_custom_t language = {
-    .format = language_format,
-    .change = language_change,
+static void languages_name(int index, char *buffer, size_t size)
+{
+    snprintf(buffer, size, "%s", language_name((uint8_t)index));
+}
+
+static void languages_pick(int index)
+{
+    language_set((uint8_t)index);
+    settings_changed();
+    settings_save_if_changed();
+    ui_pop();
+}
+
+static const ui_pick_list_t languages = {
+    .title = TEXT_LANGUAGE_MENU,
+    .icon = ICONS_COUNT,
+    .count = languages_count,
+    .current = languages_current,
+    .name = languages_name,
+    .pick = languages_pick,
 };
 
 /* Options */
@@ -485,15 +517,26 @@ static const ui_item_t options_items[] = {
     {TEXT_DISPLAY_OPTIONS, ICONS_DISPLAY, UI_ITEM_LIST, &display_options, NULL},
     {TEXT_SOUND_OPTIONS, ICONS_SOUND, UI_ITEM_LIST, &sound_options, NULL},
     {TEXT_KEY_SETTINGS, ICONS_KEYPAD, UI_ITEM_SCREEN, &key_settings_screen, (void *)1},
-    {TEXT_LANGUAGE_MENU, ICONS_LANGUAGE, UI_ITEM_CUSTOM, &language, NULL}, // "Language" in every language
-    {TEXT_CALIBRATION, ICONS_WRENCH, UI_ITEM_SCREEN, &calibration_screen, NULL},
+    {TEXT_LANGUAGE_MENU, ICONS_LANGUAGE, UI_ITEM_SCREEN, &pick_list_screen, (void *)&languages}, // in English always
     {TEXT_FREQ_CAL, ICONS_WRENCH, UI_ITEM_SCREEN, &freq_cal_screen, (void *)1},
 };
+
+static const uint8_t options_icons[] = {
+    ICONS_LARGE_GENERAL,
+    ICONS_LARGE_RADIO,
+    ICONS_LARGE_DISPLAY,
+    ICONS_LARGE_SOUND,
+    ICONS_LARGE_KEYS,
+    ICONS_LARGE_LANGUAGE,
+    ICONS_LARGE_FREQ_CAL,
+};
+_Static_assert(sizeof(options_icons) == (sizeof(options_items) / sizeof(options_items[0])), "an icon each");
 
 static const ui_list_t options = {
     .title = TEXT_OPTIONS,
     .items = options_items,
     .count = sizeof(options_items) / sizeof(options_items[0]),
+    .large_icons = options_icons,
 };
 
 /* Main menu */
@@ -515,23 +558,79 @@ static bool main_menu_keys(const ui_event_t *ev)
     return false;
 }
 
-// The main menu, the ones used most first (a page: 7 rows); the quick keys find them by these names
+// The main menu and Tools, as large icons: a page each, 9 at most. The quick keys find the items by these names
+enum {
+    TOOLS_RSSI,
+    TOOLS_FREQ_DETECT,
+    TOOLS_SCAN_LOCKOUTS,
+    TOOLS_GPS,
+    TOOLS_SATELLITE,
+    TOOLS_SSTV,
+    TOOLS_ACARS,
+    TOOLS_WEATHER,
+    TOOLS_ITEMS
+};
+
+static const ui_item_t tools_items[TOOLS_ITEMS] = {
+    [TOOLS_RSSI] = {TEXT_RSSI, ICONS_SIGNAL, UI_ITEM_SCREEN, &rssi_screen, NULL},
+    [TOOLS_FREQ_DETECT] = {TEXT_FREQ_DETECT, ICONS_SCAN, UI_ITEM_SCREEN, &detect_screen, (void *)1},
+    [TOOLS_SCAN_LOCKOUTS] = {TEXT_SCAN_LOCKOUTS, ICONS_SCAN, UI_ITEM_SCREEN, &pick_list_screen, (void *)&lockouts_list},
+    [TOOLS_GPS] = {TEXT_GPS, ICONS_LOCATION, UI_ITEM_SCREEN, &gps_screen, NULL},
+    [TOOLS_SATELLITE] = {TEXT_SATELLITE, ICONS_SATELLITE, UI_ITEM_SCREEN, &satellite_screen, NULL},
+    [TOOLS_SSTV] = {TEXT_SSTV, ICONS_IMAGE, UI_ITEM_SCREEN, &sstv_screen, NULL},
+    [TOOLS_ACARS] = {TEXT_ACARS, ICONS_TX, UI_ITEM_SCREEN, &acars_screen, NULL},
+    [TOOLS_WEATHER] = {TEXT_WEATHER, ICONS_FM_RADIO, UI_ITEM_SCREEN, &weather_screen, NULL},
+};
+
+static const uint8_t tools_icons[TOOLS_ITEMS] = {
+    [TOOLS_RSSI] = ICONS_LARGE_RSSI,
+    [TOOLS_FREQ_DETECT] = ICONS_LARGE_FREQ_DETECT,
+    [TOOLS_SCAN_LOCKOUTS] = ICONS_LARGE_LOCKOUTS,
+    [TOOLS_GPS] = ICONS_LARGE_GPS,
+    [TOOLS_SATELLITE] = ICONS_LARGE_SATELLITE,
+    [TOOLS_SSTV] = ICONS_LARGE_SSTV,
+    [TOOLS_ACARS] = ICONS_LARGE_ACARS,
+    [TOOLS_WEATHER] = ICONS_LARGE_WEATHER,
+};
+
+static const ui_list_t tools_menu = {
+    .title = TEXT_TOOLS,
+    .items = tools_items,
+    .count = TOOLS_ITEMS,
+    .large_icons = tools_icons,
+};
+
+enum { ABOUT_RADIO_INFO, ABOUT_FIRMWARE_INFO, ABOUT_CALIBRATION, ABOUT_ITEMS };
+
+static const ui_item_t about_items[ABOUT_ITEMS] = {
+    [ABOUT_RADIO_INFO] = {TEXT_RADIO_INFO, ICONS_RADIO_INFO, UI_ITEM_SCREEN, &radio_info_screen, NULL},
+    [ABOUT_FIRMWARE_INFO] = {TEXT_FIRMWARE_INFO, ICONS_INFO, UI_ITEM_SCREEN, &firmware_info_screen, NULL},
+    [ABOUT_CALIBRATION] = {TEXT_CALIBRATION, ICONS_WRENCH, UI_ITEM_SCREEN, &calibration_screen, NULL}, // to look at only
+};
+
+static const uint8_t about_icons[ABOUT_ITEMS] = {
+    [ABOUT_RADIO_INFO] = ICONS_LARGE_HANDSET,
+    [ABOUT_FIRMWARE_INFO] = ICONS_LARGE_CHIP,
+    [ABOUT_CALIBRATION] = ICONS_LARGE_CALIBRATION,
+};
+
+static const ui_list_t about_menu = {
+    .title = TEXT_ABOUT,
+    .items = about_items,
+    .count = ABOUT_ITEMS,
+    .large_icons = about_icons,
+};
+
 enum {
     MAIN_ZONE,
     MAIN_CONTACTS,
     MAIN_LAST_HEARD,
     MAIN_SMS,
-    MAIN_OPTIONS,
-    MAIN_RSSI,
-    MAIN_FREQ_DETECT,
-    MAIN_FM_RADIO,
-    MAIN_GPS,
     MAIN_APRS,
-    MAIN_SATELLITE,
-    MAIN_SSTV,
-    MAIN_RADIO_INFO,
-    MAIN_FIRMWARE_INFO,
-    MAIN_SCAN_LOCKOUTS,
+    MAIN_FM_RADIO,
+    MAIN_TOOLS,
+    MAIN_OPTIONS,
+    MAIN_ABOUT,
     MAIN_ITEMS
 };
 
@@ -540,24 +639,32 @@ static const ui_item_t main_menu_items[MAIN_ITEMS] = {
     [MAIN_CONTACTS] = {TEXT_CONTACTS, ICONS_TALKGROUP, UI_ITEM_LIST, &contacts_menu, NULL},
     [MAIN_LAST_HEARD] = {TEXT_LAST_HEARD, ICONS_HISTORY, UI_ITEM_SCREEN, &last_heard_screen, NULL},
     [MAIN_SMS] = {TEXT_SMS, ICONS_MAIL, UI_ITEM_CUSTOM, &sms_menu_entry, NULL},
-    [MAIN_OPTIONS] = {TEXT_OPTIONS, ICONS_SETTINGS, UI_ITEM_LIST, &options, NULL},
-    [MAIN_RSSI] = {TEXT_RSSI, ICONS_SIGNAL, UI_ITEM_SCREEN, &rssi_screen, NULL},
-    [MAIN_FREQ_DETECT] = {TEXT_FREQ_DETECT, ICONS_SCAN, UI_ITEM_SCREEN, &detect_screen, (void *)1},
-    [MAIN_FM_RADIO] = {TEXT_FM_RADIO, ICONS_FM_RADIO, UI_ITEM_SCREEN, &fm_radio_screen, NULL},
-    [MAIN_GPS] = {TEXT_GPS, ICONS_LOCATION, UI_ITEM_SCREEN, &gps_screen, NULL},
     [MAIN_APRS] = {TEXT_APRS, ICONS_APRS, UI_ITEM_LIST, &aprs_menu, NULL},
-    [MAIN_SATELLITE] = {TEXT_SATELLITE, ICONS_SATELLITE, UI_ITEM_SCREEN, &satellite_screen, NULL},
-    [MAIN_SSTV] = {TEXT_SSTV, ICONS_IMAGE, UI_ITEM_SCREEN, &sstv_screen, NULL},
-    [MAIN_RADIO_INFO] = {TEXT_RADIO_INFO, ICONS_RADIO_INFO, UI_ITEM_SCREEN, &radio_info_screen, NULL},
-    [MAIN_FIRMWARE_INFO] = {TEXT_FIRMWARE_INFO, ICONS_INFO, UI_ITEM_SCREEN, &firmware_info_screen, NULL},
-    [MAIN_SCAN_LOCKOUTS] = {TEXT_SCAN_LOCKOUTS, ICONS_SCAN, UI_ITEM_SCREEN, &pick_list_screen, (void *)&lockouts_list},
+    [MAIN_FM_RADIO] = {TEXT_FM_RADIO, ICONS_FM_RADIO, UI_ITEM_SCREEN, &fm_radio_screen, NULL},
+    [MAIN_TOOLS] = {TEXT_TOOLS, ICONS_WRENCH, UI_ITEM_LIST, &tools_menu, NULL},
+    [MAIN_OPTIONS] = {TEXT_OPTIONS, ICONS_SETTINGS, UI_ITEM_LIST, &options, NULL},
+    [MAIN_ABOUT] = {TEXT_ABOUT, ICONS_INFO, UI_ITEM_LIST, &about_menu, NULL},
 };
+
+static const uint8_t main_menu_icons[MAIN_ITEMS] = {
+    [MAIN_ZONE] = ICONS_LARGE_ZONE,
+    [MAIN_CONTACTS] = ICONS_LARGE_CONTACTS,
+    [MAIN_LAST_HEARD] = ICONS_LARGE_LAST_HEARD,
+    [MAIN_SMS] = ICONS_LARGE_MESSAGES,
+    [MAIN_APRS] = ICONS_LARGE_APRS,
+    [MAIN_FM_RADIO] = ICONS_LARGE_FM_RADIO,
+    [MAIN_TOOLS] = ICONS_LARGE_TOOLS,
+    [MAIN_OPTIONS] = ICONS_LARGE_OPTIONS,
+    [MAIN_ABOUT] = ICONS_LARGE_ABOUT,
+};
+_Static_assert((MAIN_ITEMS <= ICON_GRID_CELLS) && (TOOLS_ITEMS <= ICON_GRID_CELLS), "an icon menu is one page");
 
 const ui_list_t main_menu = {
     .title = TEXT_MENU,
     .items = main_menu_items,
-    .count = sizeof(main_menu_items) / sizeof(main_menu_items[0]),
+    .count = MAIN_ITEMS,
     .keys = main_menu_keys,
+    .large_icons = main_menu_icons,
 };
 
 // The quick keys store the menus with the main firmware's numbers (menuSystem.h MENU_SCREENS), as the CPS knows them
@@ -571,19 +678,19 @@ static const struct {
 } quick_menus[] = {
     {1, &main_menu_items[MAIN_CONTACTS]},
     {2, &main_menu_items[MAIN_ZONE]},
-    {3, &main_menu_items[MAIN_RADIO_INFO]},
-    {4, &main_menu_items[MAIN_RSSI]},
+    {3, &about_items[ABOUT_RADIO_INFO]},
+    {4, &tools_items[TOOLS_RSSI]},
     {5, &main_menu_items[MAIN_LAST_HEARD]},
     {6, &main_menu_items[MAIN_OPTIONS]},
     {7, &options_items[0]},
     {8, &options_items[1]},
     {9, &options_items[2]},
     {10, &options_items[3]},
-    {11, &main_menu_items[MAIN_SATELLITE]},
-    {12, &main_menu_items[MAIN_GPS]},
-    {19, &options_items[6]},
+    {11, &tools_items[TOOLS_SATELLITE]},
+    {12, &tools_items[TOOLS_GPS]},
+    {19, &about_items[ABOUT_CALIBRATION]},
     {23, &channel_details_item},
-    {24, &main_menu_items[MAIN_FIRMWARE_INFO]},
+    {24, &about_items[ABOUT_FIRMWARE_INFO]},
     {25, &aprs_menu_items[APRS_MENU_OPTIONS]}, // "APRS options", in the APRS menu since #684
     {26, &main_menu_items[MAIN_FM_RADIO]}, // 20, the theme: not here (the design's colours)
 };

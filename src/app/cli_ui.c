@@ -58,7 +58,8 @@
 // The screens with a name in the state (the others: "other")
 extern const ui_screen_t channel_screen, vfo_screen, dual_watch_screen, channel_details_screen, fm_radio_screen,
     gps_screen, rssi_screen, satellite_screen, last_heard_screen, number_entry_screen, pin_screen, cps_screen,
-    hotspot_screen, message_box_screen, calibration_screen, freq_cal_screen, ident_screen, freq_entry_screen;
+    hotspot_screen, message_box_screen, calibration_screen, freq_cal_screen, ident_screen, freq_entry_screen,
+    acars_screen, weather_screen;
 
 static const struct {
     const ui_screen_t *screen;
@@ -87,6 +88,8 @@ static const struct {
     {&calibration_screen, "calibration"},
     {&freq_cal_screen, "freq_cal"},
     {&ident_screen, "ident"},
+    {&acars_screen, "acars"},
+    {&weather_screen, "weather"},
     {&firmware_info_screen, "firmware_info"},
     {&radio_info_screen, "radio_info"},
 };
@@ -114,13 +117,15 @@ static void state_ui(cli_out_t *out)
     cli_put(out, "home", "%s", vfo_screen_is_home() ? "vfo" : "channel");
 }
 
-// A tone as "set" takes it: none, 88.5, D023N, D023I
+// A tone as "set" takes it: none, 88.5, D023N, D023I, 1050
 static void tone_text(uint16_t tone, char *out, size_t size)
 {
     if (tone == CODEPLUG_CSS_NONE) {
         snprintf(out, size, "none");
     } else if (tone & TONES_DCS) {
         snprintf(out, size, "D%03X%c", (unsigned)(tone & TONES_DCS_CODE), (tone & TONES_DCS_INVERTED) ? 'I' : 'N');
+    } else if (tones_is_alarm(tone)) {
+        snprintf(out, size, "%X", (unsigned)(tone & ~TONES_ALARM));
     } else {
         snprintf(out, size, "%u.%u", (unsigned)(tone / 10), (unsigned)(tone % 10));
     }
@@ -474,11 +479,15 @@ static volatile bool pending_taken;
 static volatile int dual_pending = -1; // "dual on|off": 1 / 0 for the UI task's hook, -1 none
 static volatile bool dual_taken;
 
-// none, 88.5 (CTCSS, Hz), D023N / D023I (DCS, octal digits): as tone_text() writes them
+// none, 88.5 (CTCSS, Hz), 1050 / 1750 (alarm tones), D023N / D023I (DCS, octal digits): as tone_text() writes them
 static bool parse_tone(const char *s, uint16_t *value)
 {
     if (strcmp(s, "none") == 0) {
         *value = CODEPLUG_CSS_NONE;
+        return true;
+    }
+    if ((strcmp(s, "1050") == 0) || (strcmp(s, "1750") == 0)) { // receive only
+        *value = (s[1] == '0') ? TONES_ALARM_1050 : TONES_ALARM_1750;
         return true;
     }
     if ((s[0] == 'D') && (strlen(s) == 5) && ((s[4] == 'N') || (s[4] == 'I'))) {
@@ -625,7 +634,7 @@ static bool parse_set(const cli_args_t *args, uint8_t mode_now, cli_set_t *s, cl
         s->what |= SET_RX_TONE;
     }
     if ((v = cli_value(args, "tx_tone"))) {
-        if (!parse_tone(v, &s->tx_tone)) {
+        if (!parse_tone(v, &s->tx_tone) || tones_is_alarm(s->tx_tone)) {
             cli_error(out, "tx_tone=%s", v);
             return false;
         }

@@ -45,6 +45,7 @@
 #define DOC_TRIGGERED_REPORT  0x0Du
 #define TOKEN_REQUEST_ID      0x22u
 #define TOKEN_POSITION_RADIUS 0x51u
+#define TOKEN_POSITION_HEIGHT 0x55u // with the height and its accuracy after the radius (BrandMeister reads it)
 #define TOKEN_SPEED_HOR       0x6Cu
 #define TOKEN_DIRECTION       0x56u
 
@@ -64,6 +65,27 @@ static int put_uintvar(uint8_t *out, uint32_t v)
     for (int i = 0; i < n; i++) {
         out[i] = (uint8_t)(tmp[n - 1 - i] | ((i < (n - 1)) ? 0x80u : 0u));
     }
+    return n;
+}
+
+// Whole metres as a signed ufloatvar: bit 6 of the first octet is the sign, so it holds 6 bits of the value, the next 7
+static int put_height(uint8_t *out, int16_t height_m)
+{
+    uint32_t v = (uint32_t)((height_m < 0) ? -(int32_t)height_m : height_m);
+    uint8_t sign = (height_m < 0) ? 0x40u : 0u;
+    int n = 0;
+
+    if (v >= (1u << 13)) {
+        out[n++] = (uint8_t)(0x80u | sign | (v >> 14));
+        out[n++] = (uint8_t)(0x80u | ((v >> 7) & 0x7Fu));
+        out[n++] = (uint8_t)(v & 0x7Fu);
+    } else if (v >= (1u << 6)) {
+        out[n++] = (uint8_t)(0x80u | sign | (v >> 7));
+        out[n++] = (uint8_t)(v & 0x7Fu);
+    } else {
+        out[n++] = (uint8_t)(sign | v);
+    }
+    out[n++] = 0; // the fraction, 1/128
     return n;
 }
 
@@ -104,7 +126,8 @@ static uint32_t raw_coordinate(int32_t e7, bool latitude)
     return raw;
 }
 
-static int build_lrrp(int32_t lat_e7, int32_t lon_e7, uint16_t speed_knots, uint16_t course, uint8_t *doc)
+static int build_lrrp(int32_t lat_e7, int32_t lon_e7, uint16_t speed_knots, uint16_t course, int16_t height_m,
+                      uint8_t *doc)
 {
     uint8_t tokens[LRRP_MAX_DOCUMENT];
     uint32_t lat = raw_coordinate(lat_e7, true);
@@ -116,7 +139,7 @@ static int build_lrrp(int32_t lat_e7, int32_t lon_e7, uint16_t speed_knots, uint
     memcpy(&tokens[n], REPORT_ID, sizeof(REPORT_ID));
     n += (int)sizeof(REPORT_ID);
 
-    tokens[n++] = TOKEN_POSITION_RADIUS;
+    tokens[n++] = (height_m != APRS_DMR_HEIGHT_UNKNOWN) ? TOKEN_POSITION_HEIGHT : TOKEN_POSITION_RADIUS;
     tokens[n++] = (uint8_t)(lat >> 24);
     tokens[n++] = (uint8_t)(lat >> 16);
     tokens[n++] = (uint8_t)(lat >> 8);
@@ -127,6 +150,11 @@ static int build_lrrp(int32_t lat_e7, int32_t lon_e7, uint16_t speed_knots, uint
     tokens[n++] = (uint8_t)lon;
     n += put_uintvar(&tokens[n], 10); // accuracy radius: 10 m
     tokens[n++] = 0;
+    if (height_m != APRS_DMR_HEIGHT_UNKNOWN) {
+        n += put_height(&tokens[n], height_m);
+        n += put_uintvar(&tokens[n], 10); // its accuracy: 10 m
+        tokens[n++] = 0;
+    }
 
     if (speed_knots != APRS_DMR_SPEED_UNKNOWN) {
         uint32_t mps128 = (((uint64_t)speed_knots * 65848832u) + 500000u) / 1000000u;
@@ -152,7 +180,7 @@ static int build_lrrp(int32_t lat_e7, int32_t lon_e7, uint16_t speed_knots, uint
 }
 
 bool aprs_dmr_build_position(int32_t latitude_e7, int32_t longitude_e7, uint16_t speed_knots, uint16_t course,
-                             uint32_t destination, uint32_t source, aprs_dmr_tx_t *tx)
+                             int16_t height_m, uint32_t destination, uint32_t source, aprs_dmr_tx_t *tx)
 {
     uint8_t doc[LRRP_MAX_DOCUMENT];
     uint8_t ip[28 + LRRP_MAX_DOCUMENT];
@@ -161,7 +189,7 @@ bool aprs_dmr_build_position(int32_t latitude_e7, int32_t longitude_e7, uint16_t
         return false;
     }
     tx->count = 0;
-    int doc_length = build_lrrp(latitude_e7, longitude_e7, speed_knots, course, doc);
+    int doc_length = build_lrrp(latitude_e7, longitude_e7, speed_knots, course, height_m, doc);
     if (doc_length <= 0) {
         return false;
     }

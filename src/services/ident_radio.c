@@ -29,8 +29,8 @@
 // The mode identification receiver (#573, ident_radio.h). Each mode's own demodulator and frame receiver, as its
 // receiver runs them, on the same recorded samples; a mode is taken once its frames decode (a CRC, FEC or a second
 // sync where the first said), not on a sync alone:
-//   DMR     a colour code twice the same (the slot type of a data burst, the EMB of a voice burst), TS from the CACH
-//           (repeater) or the direct mode sync; the EMB's PI: encrypted
+//   DMR     a colour code twice the same (the slot type of a data burst, the EMB of a voice burst), the TS
+//           with the call or the data from the CACH (repeater) or the direct mode sync; the EMB's PI: encrypted
 //   P25     a frame's NID (BCH): the NAC; the ALGID of an HDU / LDU2 not clear: encrypted
 //   YSF     a FICH with its CRC: the DG-ID
 //   NXDN    two frames with their LICH and SACCH, or a control channel's CAC (CRC), of the same RAN (NXDN48 and
@@ -65,6 +65,7 @@
 #define GROUP_A_SAMPLES 12288 // 640 ms (19.2 kHz): DMR, P25, YSF, D-STAR (D-STAR's second data sync after 420 ms)
 #define GROUP_B_SAMPLES 9830  // 512 ms: NXDN48, NXDN96 (a frame 80 / 40 ms; two needed), M17 (40 ms frames)
 #define GROUP_HOLD_MAX  57600 // 3 s at most kept for a demodulator locked
+#define DMR_TS_KEEP     12   // bursts (a voice superframe) without traffic on the timeslot reported: the other one's taken
 #define HIT_KEEP_MS    1500 // another mode taken over the one found only after this long without it
 
 volatile ident_radio_stats_t ident_radio_stats;
@@ -96,7 +97,9 @@ static uint32_t group_samples; // samples of the group so far
 // what each mode has seen toward taking it
 static struct {
     int dmr_cc, dmr_cc_n;
-    uint8_t dmr_ts;
+    uint8_t dmr_ts;      // the timeslot with traffic (0: none seen)
+    uint8_t dmr_ts_idle; // bursts since its last one
+    bool dmr_bs;         // a repeater's signal: each burst's timeslot in its CACH
     bool dmr_pi;
     int nxdn_ran[2], nxdn_n[2];
     int dstar_syncs;
@@ -139,26 +142,54 @@ static void dmr_cc(int cc, int weight)
     }
 }
 
+// Traffic on timeslot ts (1, 2): the one reported, kept while it goes on (calls on both timeslots)
+static void dmr_traffic(uint8_t ts)
+{
+    if ((ts == seen.dmr_ts) || (seen.dmr_ts == 0) || (seen.dmr_ts_idle > DMR_TS_KEEP)) {
+        seen.dmr_ts = ts;
+        seen.dmr_ts_idle = 0;
+    }
+}
+
 static void on_burst(void *ctx, const dmr_burst_t *b)
 {
     (void)ctx;
-    uint8_t cc, dt, pi, lcss, at, tc;
-    if (DMR_SYNC_IS_BS(b->sync) && dmr_tact(b->cach, &at, &tc, &lcss)) {
-        seen.dmr_ts = (uint8_t)(tc + 1);
-    } else if ((b->sync == DMR_SYNC_TS1_VOICE) || (b->sync == DMR_SYNC_TS1_DATA)) {
-        seen.dmr_ts = 1;
-    } else if ((b->sync == DMR_SYNC_TS2_VOICE) || (b->sync == DMR_SYNC_TS2_DATA)) {
-        seen.dmr_ts = 2;
+    uint8_t cc, dt, pi, lcss, at, tc, ts = 0;
+
+    if (seen.dmr_ts_idle <= DMR_TS_KEEP) {
+        seen.dmr_ts_idle++;
     }
+    if (b->sync != DMR_SYNC_NONE) {
+        seen.dmr_bs = DMR_SYNC_IS_BS(b->sync);
+    }
+    if (seen.dmr_bs && dmr_tact(b->cach, &at, &tc, &lcss)) {
+        ts = (uint8_t)(tc + 1);
+    } else if ((b->sync == DMR_SYNC_TS1_VOICE) || (b->sync == DMR_SYNC_TS1_DATA)) {
+        ts = 1;
+    } else if ((b->sync == DMR_SYNC_TS2_VOICE) || (b->sync == DMR_SYNC_TS2_DATA)) {
+        ts = 2;
+    }
+    // A repeater sends both timeslots: the one without a call has a sync in every burst (idle), the voice in one of
+    // six. So the timeslot of a burst with voice or data, not of the last one with a sync (#790)
     if (DMR_SYNC_IS_DATA(b->sync)) {
         if (dmr_slot_type(b->bits, &cc, &dt)) {
+            if ((ts != 0) && (dt != DMR_DT_IDLE) && (dt != DMR_DT_CSBK) && (dt != DMR_DT_TERMINATOR_LC)) {
+                dmr_traffic(ts);
+            }
             dmr_cc(cc, 2);
         }
-    } else if ((b->sync == DMR_SYNC_NONE) && (b->since_sync <= 11)) {
+    } else if (DMR_SYNC_IS_VOICE(b->sync)) {
+        if (ts != 0) {
+            dmr_traffic(ts);
+        }
+    } else if (b->since_sync <= 11) {
         // a voice superframe's bursts B .. F (or the other timeslot's: their EMB fails mostly)
         if (dmr_emb(b->bits, &cc, &pi, &lcss)) {
             if (cc == seen.dmr_cc) {
                 seen.dmr_pi = (pi != 0);
+                if (ts != 0) {
+                    dmr_traffic(ts);
+                }
             }
             dmr_cc(cc, 1);
         }
@@ -280,6 +311,8 @@ static void group_init(int g)
         seen.dmr_cc = -1;
         seen.dmr_cc_n = 0;
         seen.dmr_ts = 0;
+        seen.dmr_ts_idle = 0;
+        seen.dmr_bs = false;
         seen.dmr_pi = false;
         seen.dstar_syncs = 0;
     } else {

@@ -265,9 +265,8 @@ static bool path_used(const codeplug_aprs_path_t *path)
 
 // Destination, source, then the paths used (none: the source is the last address; the main firmware sent an address
 // of spaces then, and took a path 2 of 0xFF for one)
-static void put_header(const char *call)
+static void put_header(const codeplug_aprs_config_t *c, const char *call)
 {
-    const codeplug_aprs_config_t *c = &aprs.config;
     const codeplug_aprs_path_t *paths[2];
     int count = 0;
 
@@ -324,21 +323,30 @@ static bool qsy_text(char *out, size_t size)
     return true;
 }
 
-// The GPS's height as APRS 1.0.1 puts it into the comment ("/A=001234", feet), with the position from the GPS and sent
-// whole (#761); else empty. After the QSY text, which must be first
-static void altitude_text(char *out, size_t size)
+// The GPS's height in metres, with the position from the GPS and sent whole (#761); false: none to send
+static bool beacon_height(int16_t *height_m)
 {
     const codeplug_aprs_config_t *c = &aprs.config;
     gps_data_t g;
 
-    out[0] = 0;
     if (!(aprs.s.state & STATE_LOCATION_FROM_GPS) || (c->flags & 0x02) || (((c->flags >> 4) & 0x07) != 0) ||
         !gps_has_fix()) {
-        return;
+        return false;
     }
     gps_read(&g);
-    if (g.has_height) {
-        snprintf(out, size, "/A=%06ld", lround(g.height_m / 0.3048));
+    *height_m = g.height_m;
+    return g.has_height;
+}
+
+// The height as APRS 1.0.1 puts it into the comment ("/A=001234", always feet); empty: none. After the QSY text, which
+// must be first
+static void altitude_text(char *out, size_t size)
+{
+    int16_t height_m;
+
+    out[0] = 0;
+    if (beacon_height(&height_m)) {
+        snprintf(out, size, "/A=%06ld", lround(height_m / 0.3048));
     }
 }
 
@@ -595,7 +603,7 @@ static uint16_t build_frame(const location_t *previous, const location_t *curren
 
     put_flags(32); // ~213 ms of flags: 16 flags (107 ms) cut the beginning at some receivers (tested on the air)
     ax25->crc = CRC16_AX25.start; // the CRC over the data only
-    put_header(call);
+    put_header(&aprs.config, call);
     put_payload(lat_text, lon_text, has_course ? course_speed : NULL);
     put_crc();
     put_flags(3);
@@ -645,14 +653,55 @@ uint16_t aprs_test_frame(int flags, const uint8_t **frame)
 
 /* Messages (#663, APRS 1.0.1 chapter 14) */
 
+// Through a satellite (#761): its configuration, asked for by the screen, read by the input task (aprs_tick())
+static volatile int satellite_asked_index; // aprs_message_satellite(), 0: none
+static volatile int satellite_index;       // the one satellite_config is
+static codeplug_aprs_config_t satellite_config;
+static volatile radio_request_t message_request; // the last message's frame
+
+void aprs_message_satellite(int index)
+{
+    satellite_asked_index = index;
+}
+
+int aprs_message_satellite_now(void)
+{
+    return satellite_asked_index;
+}
+
+static void satellite_config_tick(void)
+{
+    int index = satellite_asked_index;
+
+    if (index != satellite_index) {
+        satellite_index = 0; // not used while it is read
+        if ((index != 0) && codeplug_get_aprs_config(index, &satellite_config)) {
+            satellite_index = index;
+        }
+    }
+}
+
+// The configuration the messages go with: the satellite's while its screen asks for it, else the channel's; NULL: none
+static const codeplug_aprs_config_t *message_config(void)
+{
+    if (satellite_asked_index != 0) {
+        return (satellite_index == satellite_asked_index) ? &satellite_config : NULL;
+    }
+    return aprs.has_config ? &aprs.config : NULL;
+}
+
 bool aprs_message_channel(void)
 {
     codeplug_channel_t channel;
+    const codeplug_aprs_config_t *config = message_config();
 
-    if (!aprs.has_config || !radio_get_channel(&channel) || (channel.mode != CODEPLUG_MODE_FM)) {
+    if (!config || !radio_get_channel(&channel) || (channel.mode != CODEPLUG_MODE_FM)) {
         return false;
     }
-    uint32_t frequency = aprs_config_frequency(&aprs.config);
+    if (config == &satellite_config) {
+        return true; // on the frequencies its screen tuned, as its beacon
+    }
+    uint32_t frequency = aprs_config_frequency(config);
 
     return (frequency == 0) || (frequency == channel.rx_freq);
 }
@@ -661,8 +710,9 @@ radio_request_t aprs_send_message(const char *to, const char *text, const char *
 {
     char call[16];
     size_t length = strlen(to);
+    const codeplug_aprs_config_t *config = message_config();
 
-    if (!aprs_message_channel() || (length == 0) || (length > 9)) {
+    if (!config || !aprs_message_channel() || (length == 0) || (length > 9)) {
         return 0;
     }
     codeplug_get_radio_name(call);
@@ -673,7 +723,7 @@ radio_request_t aprs_send_message(const char *to, const char *text, const char *
     start(&message_frame);
     put_flags(32);
     ax25->crc = CRC16_AX25.start;
-    put_header(call);
+    put_header(config, call);
     put_char(':', true);
     for (size_t i = 0; i < 9; i++) { // the addressee: 9 characters, padded with spaces
         put_char((i < length) ? (uint8_t)to[i] : ' ', true);
@@ -693,8 +743,10 @@ radio_request_t aprs_send_message(const char *to, const char *text, const char *
     put_flags(3);
     // On the configuration's frequency when it has one, as the beacon: the channel receives there (aprs_message_channel())
     // but may transmit elsewhere (a repeater offset, a split VFO; tones), the message went there (#709)
-    return radio_aprs_send(message_frame.buffer, message_frame.bit, (aprs.config.flags & 0x01) != 0,
-                           aprs_config_frequency(&aprs.config));
+    // A satellite's: on the channel, its uplink corrected for the Doppler
+    message_request = radio_aprs_send(message_frame.buffer, message_frame.bit, (config->flags & 0x01) != 0,
+                                      (config == &satellite_config) ? 0 : aprs_config_frequency(config));
+    return message_request;
 }
 
 /* Beaconing */
@@ -805,6 +857,7 @@ static struct {
     int32_t longitude_e7;
     uint16_t speed_knots;
     uint16_t course;
+    int16_t height_m;
     uint32_t gateway;
     uint32_t own_id;
 } dmr_report; // in use until its result isn't RADIO_PENDING
@@ -816,7 +869,7 @@ static bool dmr_report_start(void)
         dmr_aprs_cancel();
     }
     return dmr_aprs_send_position(dmr_report.latitude_e7, dmr_report.longitude_e7, dmr_report.speed_knots,
-                                  dmr_report.course, dmr_report.gateway, dmr_report.own_id);
+                                  dmr_report.course, dmr_report.height_m, dmr_report.gateway, dmr_report.own_id);
 }
 
 static bool dmr_report_failed(void)
@@ -914,6 +967,9 @@ static bool send_beacon(bool forced)
                                                                           : APRS_DMR_SPEED_UNKNOWN;
             dmr_report.course = (aprs.current.bearing != BEARING_INVALID) ? (uint16_t)(aprs.current.bearing / 100u)
                                                                            : APRS_DMR_COURSE_UNKNOWN;
+            if (!beacon_height(&dmr_report.height_m)) {
+                dmr_report.height_m = APRS_DMR_HEIGHT_UNKNOWN;
+            }
             dmr_report.gateway = gateway;
             dmr_report.own_id = own_id;
             aprs.dmr_request = radio_data_send(&DMR_REPORT);
@@ -1019,7 +1075,8 @@ bool aprs_is_own(const char *call)
     char name[16];
     char own[16];
     int n = 0;
-    uint8_t ssid = aprs.has_config ? aprs.config.sender_ssid : 0;
+    const codeplug_aprs_config_t *config = message_config();
+    uint8_t ssid = config ? config->sender_ssid : 0;
 
     codeplug_get_radio_name(name);
     while ((n < 6) && (name[n] != 0) && ((uint8_t)name[n] != 0xFF) && (name[n] != ' ')) {
@@ -1256,6 +1313,7 @@ void aprs_tick(void)
     codeplug_channel_t channel;
     uint8_t mode = aprs.s.mode;
 
+    satellite_config_tick();
     if (!settings_valid()) {
         return;
     }
@@ -1396,7 +1454,8 @@ void aprs_send_satellite(const char *name)
 
 bool aprs_is_sending(void)
 {
-    return aprs.waiting || aprs.dmr_waiting || aprs.ysf_waiting || satellite_asked;
+    return aprs.waiting || aprs.dmr_waiting || aprs.ysf_waiting || satellite_asked ||
+           ((message_request != 0) && (radio_result(message_request) == RADIO_PENDING));
 }
 
 void aprs_debug_status(uint32_t *flags, int32_t *lat_e7, int32_t *lon_e7)

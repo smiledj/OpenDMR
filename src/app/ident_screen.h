@@ -40,6 +40,9 @@ void ident_screen_open(void);
 // For the frequency detection (detect_screen.c) too: the mode's name ("DMR", "P25" ...; NULL: none), the rows of what
 // it carries from row index on (returns the next), a VFO set to it
 const char *ident_screen_mode_name(int mode);
+// TETRA (its own receiver on the channel, tetra_radio.h, not ident_radio.c's): the cell or the direct mode
+// transmission it follows; false (mode IDENT_NONE): none yet
+bool ident_tetra_result(ident_result_t *out);
 int ident_screen_draw_values(int index, const ident_result_t *f);
 void ident_screen_apply(int vfo, const ident_result_t *f);
 void ident_screen_set_mode(codeplug_channel_t *v, const ident_result_t *f); // a channel's mode and values only

@@ -71,6 +71,7 @@ typedef enum {
     KEYMAP_DUAL_WATCH,         // SK2 + the right key: the dual watch on (home screens), off (the dual watch, #603)
     KEYMAP_TG_LIST,            // none by default: a TG list picked, the channel's for now, the VFO's kept (#460)
     KEYMAP_IDENTIFY,           // none by default: the VFO's digital mode identified (ident_screen.c, #573)
+    KEYMAP_BACKLIGHT,          // SK1 + Right: backlight on / off in Manual mode, from any screen
     KEYMAP_ACTIONS
 } keymap_action_t;
 
@@ -79,6 +80,7 @@ typedef enum {
 #define KEYMAP_SCREEN_CHANNEL 0x01
 #define KEYMAP_SCREEN_VFO     0x02
 #define KEYMAP_SCREEN_LOCKED  0x04 // the keypad locked (lock_screen.c)
+#define KEYMAP_SCREEN_ALL     (KEYMAP_SCREEN_CHANNEL | KEYMAP_SCREEN_VFO | KEYMAP_SCREEN_LOCKED)
 
 typedef struct {
     uint8_t key;       // UI_KEY_x; UI_KEY_COUNT: none
@@ -94,6 +96,11 @@ void keymap_load(void); // the stored bindings, else the defaults
 // or SK2 alone on its release, when no other key was pressed with it (held long, nothing: a side key alone has no
 // long press). A long press acts at its time, still held. The screens give it all their key events.
 keymap_action_t keymap_action(const ui_event_t *ev, uint8_t screen);
+// The event belongs to the action's keys (press through release), even when keymap_action() returns KEYMAP_NONE:
+// the backlight hook (main.c) keeps its keys from the screen while held too. Never a side key: the screens follow them
+bool keymap_action_owns(keymap_action_t action, const ui_event_t *ev);
+// SK1 or SK2 released with no other key pressed while it was held (keymap_action() got the event first)
+bool keymap_side_alone(const ui_event_t *ev);
 // KEYMAP_MONITOR_HOLD comes twice: when its keys act (true here: held), and when its key is released (false). A side
 // key alone acts only on its release: never held
 bool keymap_held(void);

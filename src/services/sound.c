@@ -66,11 +66,11 @@ const int16_t SOUND_KEY_LONG[] = {880, 60, -1, -1};
 const int16_t SOUND_KEY_FIRST_ITEM[] = {800, 100, -1, -1};
 const int16_t SOUND_ACK[] = {440, 120, 660, 120, 880, 120, -1, -1};
 const int16_t SOUND_SMS[] = {1047, 70, 0, 50, 1319, 70, 0, 50, 1568, 110, -1, -1};
+const int16_t SOUND_CALL_ALERT[] = {1568, 80, 1175, 80, 1568, 80, 1175, 80, 1568, 80, 1175, 80, 0, 400,
+                                    1568, 80, 1175, 80, 1568, 80, 1175, 80, 1568, 80, 1175, 80, -1, -1};
 const int16_t SOUND_NACK[] = {494, 120, 466, 120, -1, -1};
 const int16_t SOUND_ERROR[] = {440, 30, 0, 30, 440, 30, 0, 30, 440, 30, -1, -1};
 const int16_t SOUND_TX_TIMEOUT[] = {440, 60, 494, 60, 440, 60, 494, 60, 440, 60, 494, 60, 440, 60, 494, 60, -1, -1};
-// the time-out timer warning: a short, bright beep once a second in the last seconds of a transmission
-const int16_t SOUND_TOT_WARN[] = {1000, 90, -1, -1};
 const int16_t SOUND_LOW_BATTERY[] = {440, 200, 415, 200, 392, 200, -1, -1};
 const int16_t SOUND_RX_BEGIN[] = {1397, 60, -1, -1};
 const int16_t SOUND_RX_END[] = {698, 60, -1, -1};
@@ -491,6 +491,12 @@ void sound_play_boot(void)
 const int16_t *sound_tx_tone(uint8_t pattern)
 {
     return (pattern < SOUND_TX_TONE_PATTERNS) ? tx_tones[pattern] : NULL;
+}
+
+const int16_t *sound_local_start_tone(void)
+{
+    return (sound_tx_tones.local_start == SOUND_TX_TONE_CUSTOM) ? sound_user_tone(SOUND_USER_TONE_TALK_PERMIT)
+                                                                : sound_tx_tone(sound_tx_tones.local_start);
 }
 
 void sound_tx_tones_changed(void)

@@ -28,7 +28,7 @@
 
 /*
  * OpenDMR, service: APRS packet parsing (aprs_parse.h). Formats from APRS 1.0.1: chapter 8 (uncompressed), 9
- * (compressed), 10 (Mic-E), 14 (messages), 16 (status).
+ * (compressed), 10 (Mic-E), 14 (messages), 16 (status), 17 (third-party).
  */
 
 #include <string.h>
@@ -324,6 +324,29 @@ static bool message_id(const uint8_t *p, int n, char out[APRS_MESSAGE_ID_MAX])
     return true;
 }
 
+// A third-party packet "}FROM>TO,PATH:information", as a gateway sends what comes from the Internet (#785): its sender
+// into from, the octets before its information field returned; 0: broken
+static int third_party(const uint8_t *p, int n, char from[APRS_CALL_MAX])
+{
+    int k = 1;
+
+    while ((k < n) && (p[k] != '>')) {
+        if ((k >= APRS_CALL_MAX) || (p[k] <= ' ') || (p[k] >= 0x7F) || (p[k] == ':')) {
+            return 0;
+        }
+        from[k - 1] = (char)p[k];
+        k++;
+    }
+    if ((k >= n) || (k == 1)) {
+        return 0;
+    }
+    from[k - 1] = 0;
+    while ((k < n) && (p[k] != ':')) {
+        k++;
+    }
+    return (k < n) ? (k + 1) : 0;
+}
+
 bool aprs_parse_message(const uint8_t *frame, int length, aprs_message_t *out)
 {
     memset(out, 0, sizeof(*out));
@@ -338,11 +361,20 @@ bool aprs_parse_message(const uint8_t *frame, int length, aprs_message_t *out)
     while ((n > 0) && ((p[n - 1] == '\r') || (p[n - 1] == '\n'))) {
         n--;
     }
+    call_text(frame + ADDRESS, out->from);
+    if ((n > 0) && (p[0] == '}')) {
+        int k = third_party(p, n, out->from);
+
+        if (k == 0) {
+            return false;
+        }
+        p += k;
+        n -= k;
+    }
     if ((n < 11) || (p[0] != ':') || (p[10] != ':') || starts(p + 11, n - 11, "PARM.") ||
         starts(p + 11, n - 11, "UNIT.") || starts(p + 11, n - 11, "EQNS.") || starts(p + 11, n - 11, "BITS.")) {
         return false;
     }
-    call_text(frame + ADDRESS, out->from);
     int k = 9;
 
     while ((k > 0) && (p[k] == ' ')) {

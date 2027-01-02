@@ -28,7 +28,7 @@
 
 /*
  * OpenDMR, UI: the list screen (docs/ui-design.md 5.6, docs/ui-design.md 6.5). The title bar with the name
- * and the position, seven rows from the first item to the last, the selected one in the middle while the list scrolls
+ * and the position, the rows from the first item to the last, scrolling only when the selected one would leave the page
  * (UP / DOWN wrap from the last to the first), the soft keys. UP / DOWN move (held: repeat), LEFT / RIGHT change
  * the value of a settings item (as the OpenGD77 menus), so does the rotary (it never moves), the left key selects,
  * the right key goes back (held: home). A change takes effect at once (no OK / Cancel); leaving the list saves
@@ -44,6 +44,7 @@
 #include "power.h"
 #include "text.h"
 #include "systime.h"
+#include "util.h"
 #include <string.h>
 
 #define VALUE_SIZE     24
@@ -412,24 +413,22 @@ int list_digit_jump(int digit, int count)
     return ((typed > 0) && (typed <= count)) ? (typed - 1) : -1;
 }
 
-int list_row_index(int row, int32_t selected, int count)
-{
-    return list_row_index_n(row, selected, count, LIST_VIEW_ROWS);
-}
-
 int list_row_index_n(int row, int32_t selected, int count, int rows_shown)
 {
-    int top;
+    int32_t *kept = ui_first();
 
-    if (rows_shown < 1) {
-        rows_shown = 1;
+    rows_shown = MAX(rows_shown, 1);
+    if (count <= rows_shown) {
+        *kept = 0;
+        return (row < count) ? row : -1;
     }
-    if (count > rows_shown) {
-        top = (int)selected - (rows_shown / 2);
-        top = (top < 0) ? 0 : ((top > (count - rows_shown)) ? (count - rows_shown) : top);
-        return top + row;
-    }
-    return (row < count) ? row : -1;
+
+    int32_t first = (*kept > 0) ? (*kept - 1) : (selected - (rows_shown / 2));
+
+    first = CLAMP(first, selected - (rows_shown - 1), selected);
+    first = CLAMP(first, 0, count - rows_shown);
+    *kept = first + 1;
+    return (int)first + row;
 }
 
 void list_handle_back(const ui_event_t *ev)
@@ -443,6 +442,67 @@ static void draw_title(text_id_t title, int32_t selected, int count)
 
     snprintf(position, sizeof(position), "%d/%d", (int)(selected + 1), count);
     bars_draw_title(text(title), (count > 0) ? position : NULL);
+}
+
+// A list shown as icons: the arrows move (held: repeat), a digit opens the item of that place once let go (pressed here
+// too, without a side button: SK2 + digit is a quick key's), else as the rows
+static bool handle_icons(const ui_event_t *ev, const ui_list_t *l, int32_t *selected)
+{
+    static int8_t pressed = -1; // the item of the digit held
+    int digit = ui_key_digit(ev->key);
+
+    if (digit >= 0) {
+        if (ev->type == UI_EVENT_KEY_PRESS) {
+            pressed = (!ev->modifiers && (digit >= 1) && (digit <= l->count)) ? (int8_t)(digit - 1) : -1;
+            if (pressed >= 0) {
+                *selected = pressed;
+                return true;
+            }
+        } else if (ev->type == UI_EVENT_KEY_RELEASE) {
+            bool open = (pressed == (digit - 1)) && !ev->long_press && !ev->modifiers;
+
+            pressed = -1;
+            return open && select_item(&l->items[*selected]);
+        }
+        return false;
+    }
+    if ((ev->type == UI_EVENT_KEY_PRESS) || (ev->type == UI_EVENT_KEY_REPEAT)) {
+        int dx = (ev->key == UI_KEY_RIGHT) ? 1 : ((ev->key == UI_KEY_LEFT) ? -1 : 0);
+        int dy = (ev->key == UI_KEY_DOWN) ? 1 : ((ev->key == UI_KEY_UP) ? -1 : 0);
+
+        if ((dx != 0) || (dy != 0)) {
+            *selected = icon_grid_move((int)*selected, l->count, dx, dy);
+            if (*selected == 0) {
+                ui_key_beep(SOUND_KEY_FIRST_ITEM);
+            }
+            return true;
+        }
+        if ((ev->key == UI_KEY_GREEN) && (ev->type == UI_EVENT_KEY_PRESS)) {
+            return select_item(&l->items[*selected]);
+        }
+    }
+    return navigate(ev, NULL, 0); // the back key
+}
+
+static void draw_icons(const ui_list_t *l, int32_t selected)
+{
+    bars_hint_t menu = {BARS_KEY_MENU, text(TEXT_UI_OPEN)};
+    bars_hint_t digits = {BARS_KEY_DIGITS, text(TEXT_UI_DIRECT)};
+    bars_hint_t back = {BARS_KEY_BACK, text(TEXT_UI_BACK)};
+
+    for (int i = 0; (i < l->count) && (i < ICON_GRID_CELLS); i++) {
+        char value[VALUE_SIZE];
+        const char *shown = format_value(&l->items[i], value, sizeof(value));
+        icon_grid_cell_t cell = {
+            .icon = l->large_icons[i],
+            .name = text(l->items[i].label),
+            .value = (shown && (shown[0] >= '1') && (shown[0] <= '9')) ? shown : NULL, // a count (messages), none of 0
+            .selected = (i == selected),
+        };
+
+        icon_grid_draw_cell(i, &cell);
+    }
+    bars_draw_hints(&menu, &digits, &back);
 }
 
 static bool handle(const ui_event_t *ev)
@@ -459,6 +519,9 @@ static bool handle(const ui_event_t *ev)
     }
     if (ui_list_quick_item && ui_list_quick_item(ev, &l->items[*selected])) {
         return false;
+    }
+    if (l->large_icons) {
+        return handle_icons(ev, l, selected);
     }
 
     if (ev->type == UI_EVENT_ROTARY) {
@@ -480,6 +543,114 @@ static bool handle(const ui_event_t *ev)
     return navigate(ev, selected, l->count);
 }
 
+// An item as a row of a page of settings; its value only for the ones drawn and the selected one (a row not selected is
+// as high whatever its value)
+static void settings_row(const ui_list_t *l, int index, bool selected, char *buffer, size_t size,
+                         settings_view_row_t *row)
+{
+    const ui_item_t *item = &l->items[index];
+
+    *row = (settings_view_row_t){
+        .heading = item->section ? text(item->section) : NULL,
+        .name = text(item->label),
+        .value = buffer ? format_value(item, buffer, size) : NULL,
+        .selected = selected,
+        .is_bool = item_is_bool(item),
+        .adjustable = item_adjustable(item),
+        .opens = item_selectable(item),
+    };
+    if (!selected || row->is_bool) {
+        return;
+    }
+    if (item->type == UI_ITEM_NUMBER) {
+        const ui_number_t *number = item->target;
+
+        row->has_range = true;
+        row->number = (int16_t)number_get(number);
+        row->min = number->min;
+        row->max = number->max;
+    } else if (item->type == UI_ITEM_CHOICE) {
+        const ui_choice_t *choice = item->target;
+
+        row->options = choice->options;
+        row->options_count = choice->count;
+        row->option = *choice->value;
+    } else if (row->adjustable && row->value) { // a custom percentage
+        int n = 0;
+        const char *c = row->value;
+
+        for (; (*c >= '0') && (*c <= '9') && (n <= 100); c++) {
+            n = (n * 10) + (*c - '0');
+        }
+        if ((c != row->value) && (strcmp(c, "%") == 0) && (n <= 100)) {
+            row->has_range = true;
+            row->number = (int16_t)n;
+            row->max = 100;
+        }
+    }
+}
+
+// The first of the whole rows before the selected one that fit in height
+static int settings_first(const ui_list_t *l, int32_t selected, int32_t height)
+{
+    settings_view_row_t row;
+    int first = selected;
+
+    while (first > 0) {
+        settings_row(l, first - 1, false, NULL, 0, &row);
+        height -= settings_view_height(&row);
+        if (height < 0) {
+            break;
+        }
+        first--;
+    }
+    return first;
+}
+
+// Whole rows. The page stays where it is while the selected row, opened, is whole on it: the rows above it never move,
+// the ones below only by how far it opens. Not filled up again at the end of the list when a lower row is selected
+// there: that would move all of them. Just opened: the selected one about the middle, the page full at the end
+static void draw_settings(const ui_list_t *l, int32_t selected)
+{
+    char value[VALUE_SIZE];
+    settings_view_row_t row;
+    int32_t *kept = ui_first();
+
+    settings_row(l, selected, true, value, sizeof(value), &row);
+
+    int32_t room = SETTINGS_VIEW_HEIGHT - settings_view_height(&row);
+    int first;
+
+    if (*kept > 0) {
+        int lowest = settings_first(l, selected, room);
+
+        first = CLAMP(*kept - 1, lowest, selected);
+    } else {
+        int32_t below = 0; // the rows after it, at most a page
+
+        for (int i = selected + 1; (i < l->count) && (below < room); i++) {
+            settings_row(l, i, false, NULL, 0, &row);
+            below += settings_view_height(&row);
+        }
+        first = settings_first(l, selected, MAX(room / 2, room - below));
+    }
+    *kept = first + 1;
+
+    int32_t y = SETTINGS_VIEW_TOP;
+
+    for (int i = first; i < l->count; i++) {
+        settings_row(l, i, (i == selected), value, sizeof(value), &row);
+
+        int32_t h = settings_view_height(&row);
+
+        if ((y + h) > (SETTINGS_VIEW_TOP + SETTINGS_VIEW_HEIGHT)) {
+            break;
+        }
+        settings_view_draw(y, &row);
+        y += h;
+    }
+}
+
 static void draw(void)
 {
     const ui_list_t *l = list();
@@ -490,29 +661,12 @@ static void draw(void)
     }
 
     draw_title(l->title, selected, l->count);
-
-    int32_t rows = list_view_rows_shown();
-
-    for (int row = 0; row < rows; row++) {
-        int index = list_row_index_n(row, selected, l->count, rows);
-        char value[VALUE_SIZE];
-
-        if (index < 0) {
-            break;
-        }
-
-        list_view_row_t data = {
-            .icon = l->items[index].icon,
-            .name = text(l->items[index].label),
-            .value = format_value(&l->items[index], value, sizeof(value)),
-            .selected = (index == selected),
-            .adjustable = item_adjustable(&l->items[index]),
-            .is_bool = item_is_bool(&l->items[index]),
-            .number = list_row_number(index),
-        };
-
-        list_view_draw_row_shown(row, &data);
+    if (l->large_icons) {
+        draw_icons(l, selected);
+        return;
     }
+
+    draw_settings(l, selected);
 
     // as the keys sit: on the left the menu key where it does something (select_item()), on a value the knob in its
     // place (the menu key does nothing there; a value it types: the menu key, Edit), the arrows in the middle, the back
@@ -601,13 +755,13 @@ static void pick_draw(void)
             .checked = p->checked && p->checked(index),
         };
 
-        list_view_draw_row_shown(row, &data);
+        list_view_draw_row(row, &data);
     }
 
     if (count == 0) { // a dimmed "List empty" row, nothing to pick
         list_view_row_t empty = {.icon = ICONS_COUNT, .name = text(TEXT_LIST_EMPTY), .dimmed = true};
 
-        list_view_draw_row_shown(0, &empty);
+        list_view_draw_row(0, &empty);
     }
     bars_hint_t arrows = {BARS_KEY_ARROWS, (count > 0) ? text(TEXT_UI_MOVE) : NULL};
     bars_hint_t pick = {BARS_KEY_MENU, (count > 0) ? text(p->action ? p->action : TEXT_UI_SELECT) : NULL};
@@ -664,8 +818,8 @@ bool ui_list_describe(char *out, size_t size)
             snprintf(name, sizeof(name), "%s", text(l->items[selected].label));
             shown = format_value(&l->items[selected], value, sizeof(value));
         }
-        snprintf(out, size, "title=%s\nsel=%d\ncount=%d\nrow=%s\nvalue=%s\n", text(l->title), (int)selected,
-                 (int)l->count, name, shown ? shown : "");
+        snprintf(out, size, "title=%s\nsel=%d\ncount=%d\nrow=%s\nvalue=%s\nicons=%d\n", text(l->title), (int)selected,
+                 (int)l->count, name, shown ? shown : "", l->large_icons ? 1 : 0);
         return true;
     }
     if (ui_top_screen() == &pick_list_screen) {

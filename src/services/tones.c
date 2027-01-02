@@ -48,12 +48,15 @@ static const uint16_t dcs_codes[] = {0x023, 0x025, 0x026, 0x031, 0x032, 0x036, 0
                                      0x532, 0x546, 0x565, 0x606, 0x612, 0x624, 0x627, 0x631, 0x632, 0x654, 0x662, 0x664,
                                      0x703, 0x712, 0x723, 0x731, 0x732, 0x734, 0x743, 0x754};
 
+static const uint16_t alarm_tones[] = {TONES_ALARM_1050, TONES_ALARM_1750};
+
+#define ALARM_COUNT ((int)(sizeof(alarm_tones) / sizeof(alarm_tones[0])))
 #define CTCSS_COUNT ((int)(sizeof(ctcss_tones) / sizeof(ctcss_tones[0])))
 #define DCS_COUNT   ((int)(sizeof(dcs_codes) / sizeof(dcs_codes[0])))
 
 int tones_count(void)
 {
-    return 1 + CTCSS_COUNT + (2 * DCS_COUNT);
+    return 1 + CTCSS_COUNT + ALARM_COUNT + (2 * DCS_COUNT);
 }
 
 int tones_position(uint16_t tone)
@@ -64,7 +67,7 @@ int tones_position(uint16_t tone)
     if (tone & TONES_DCS) {
         for (int i = 0; i < DCS_COUNT; i++) {
             if (dcs_codes[i] == (tone & TONES_DCS_CODE)) {
-                return 1 + CTCSS_COUNT + ((tone & TONES_DCS_INVERTED) ? DCS_COUNT : 0) + i;
+                return 1 + CTCSS_COUNT + ALARM_COUNT + ((tone & TONES_DCS_INVERTED) ? DCS_COUNT : 0) + i;
             }
         }
         return 0;
@@ -72,6 +75,11 @@ int tones_position(uint16_t tone)
     for (int i = 0; i < CTCSS_COUNT; i++) {
         if (ctcss_tones[i] == tone) {
             return 1 + i;
+        }
+    }
+    for (int i = 0; i < ALARM_COUNT; i++) {
+        if (alarm_tones[i] == tone) {
+            return 1 + CTCSS_COUNT + i;
         }
     }
     return 0;
@@ -86,12 +94,20 @@ uint16_t tones_at(int position)
         return ctcss_tones[position - 1];
     }
     position -= 1 + CTCSS_COUNT;
+    if (position < ALARM_COUNT) {
+        return alarm_tones[position];
+    }
+    position -= ALARM_COUNT;
     return (uint16_t)(TONES_DCS | ((position >= DCS_COUNT) ? TONES_DCS_INVERTED : 0) | dcs_codes[position % DCS_COUNT]);
 }
 
-uint16_t tones_step(uint16_t tone, int step)
+uint16_t tones_step(uint16_t tone, int step, bool transmit)
 {
     int position = tones_position(tone) + step;
+
+    while (transmit && tones_is_alarm(tones_at(position))) {
+        position += (step < 0) ? -1 : 1;
+    }
 
     return tones_at((position < 0) ? 0 : ((position >= tones_count()) ? (tones_count() - 1) : position));
 }
@@ -102,6 +118,8 @@ void tones_format(uint16_t tone, char *out, size_t size)
         snprintf(out, size, "%s", "");
     } else if (tone & TONES_DCS) {
         snprintf(out, size, "D%03X%c", tone & TONES_DCS_CODE, ((tone & TONES_DCS_INVERTED) ? 'I' : 'N'));
+    } else if (tones_is_alarm(tone)) {
+        snprintf(out, size, "%XHz", tone & ~TONES_ALARM);
     } else {
         snprintf(out, size, "%d.%dHz", tone / 10, tone % 10);
     }
@@ -118,7 +136,7 @@ uint16_t tones_standard(uint16_t reading)
     for (int i = 1; i < tones_count(); i++) {
         uint16_t tone = tones_at(i);
 
-        if (tone & TONES_DCS) {
+        if ((tone & TONES_DCS) || tones_is_alarm(tone)) {
             break; // the CTCSS tones come first
         }
         int apart = (int)tone - (int)reading;

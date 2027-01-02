@@ -346,6 +346,9 @@ static bool tone_in_type(uint16_t tone, int type) // type: 0 all, 1 CTCSS, 2 DCS
     bool dcs = (tone & TONES_DCS) != 0;
     bool inverted = (tone & TONES_DCS_INVERTED) != 0;
 
+    if (tones_is_alarm(tone)) {
+        return false;
+    }
     return (type == 0) || ((type == 1) && !dcs) || ((type == 2) && dcs && !inverted) || ((type == 3) && inverted);
 }
 
@@ -374,6 +377,9 @@ void vfo_screen_tone_scan(int type)
     }
     // from the tone after the current one when it is of the type, else from the first
     tone_scan.position = ((current >= tone_scan.first) && (current < tone_scan.last)) ? (current + 1) : tone_scan.first;
+    while (tones_is_alarm(tones_at(tone_scan.position))) { // between the CTCSS tones and the DCS codes
+        tone_scan.position++;
+    }
     tone_scan.active = true;
     settings.analog_filter_level = 1; // trxSetAnalogFilterLevel(ANALOG_FILTER_CSS): the tone opens the squelch
     tone_scan_set();
@@ -389,7 +395,9 @@ static bool tone_scan_step(void)
         sound_play(SOUND_ACK);
         return true;
     }
-    tone_scan.position = (tone_scan.position >= tone_scan.last) ? tone_scan.first : (tone_scan.position + 1);
+    do {
+        tone_scan.position = (tone_scan.position >= tone_scan.last) ? tone_scan.first : (tone_scan.position + 1);
+    } while (tones_is_alarm(tones_at(tone_scan.position)));
     tone_scan_set();
     return true;
 }
@@ -860,7 +868,7 @@ static void toggle_mode(void)
     changed();
 }
 
-// DMR: the timeslot, kept as the manual override (tx_target.c); FM: the bandwidth
+// DMR: the timeslot, kept as the manual override (tx_target.c); FM, AM: the bandwidth
 static void toggle_ts_or_bandwidth(void)
 {
     codeplug_channel_t *v = vfo();
@@ -871,8 +879,8 @@ static void toggle_ts_or_bandwidth(void)
         ui_key_beep((target.timeslot == 2) ? SOUND_KEY_FIRST_ITEM : SOUND_KEY); // back to TS1
         return;
     }
-    if (v->mode != CODEPLUG_MODE_FM) {
-        return; // AM and SSB have their own filters
+    if ((v->mode != CODEPLUG_MODE_FM) && (v->mode != CODEPLUG_MODE_AM)) {
+        return; // SSB has its own filter
     }
     v->flag4 ^= FLAG4_BANDWIDTH_25K;
     ui_key_beep((v->flag4 & FLAG4_BANDWIDTH_25K) ? SOUND_KEY_FIRST_ITEM : SOUND_KEY);
@@ -1808,7 +1816,7 @@ static void draw_scan_page(const codeplug_channel_t *v)
             page.info_line = summary.line[0] ? summary.line : NULL;
         } else { // FM (a digital mode before its caller is known): mode and bandwidth, the VFO's tone or the heard one
             snprintf(mode_text, sizeof(mode_text), "%s %s", codeplug_mode_name(v->mode),
-                     ((v->mode == CODEPLUG_MODE_FM) && (v->flag4 & FLAG4_BANDWIDTH_25K)) ? "25K" : "12.5K");
+                     codeplug_channel_wide(v) ? "25K" : "12.5K");
             page.chips[0] = mode_text;
             tones_format((v->rx_tone != CODEPLUG_CSS_NONE) ? v->rx_tone : frame_heard_tone(), tone_text,
                          sizeof(tone_text));
@@ -1994,7 +2002,7 @@ static void draw_mode_bar(const codeplug_channel_t *v)
 
     bottom.mode = codeplug_mode_name(v->mode);
     bottom.item1 = power_text(v);
-    bottom.item2 = ((v->mode == CODEPLUG_MODE_FM) && (v->flag4 & FLAG4_BANDWIDTH_25K)) ? "25K" : "12.5K";
+    bottom.item2 = codeplug_channel_wide(v) ? "25K" : "12.5K";
     static char ts_cc[16];
     if (v->mode == CODEPLUG_MODE_DMR) { // the timeslot and the colour code (DMR's bandwidth is always 12.5K)
         snprintf(ts_cc, sizeof(ts_cc), "TS%d  CC%d", target.timeslot, codeplug_colour_code(v));

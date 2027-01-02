@@ -170,7 +170,7 @@ static volatile bool running = false; // hotspot_start() .. the end
 static volatile bool wanted = false;  // a host talked MMDVM: the screen should start it
 static volatile bool stop_asked = false;
 static StaticTask_t task_tcb;
-static StackType_t task_stack[1024];
+static StackType_t task_stack[640]; // 2.5 KB: 1428 bytes used at most (DMR and YSF, both ways)
 static TaskHandle_t task = NULL;
 
 static hotspot_status_t status;

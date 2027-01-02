@@ -49,7 +49,7 @@ void trx_set_fm(uint8_t rx_volume); // the FM settings; rx_volume: the factory a
 // if "wide")
 void trx_set_dmr(bool narrow);
 // The analog demodulator (trx_set_fm() sets FM): AM, or SSB (USB and LSB alike, the tuning picks the sideband).
-// Receive only: AM and SSB use the 12.5 / 6.25 kHz filters whatever "wide" says.
+// Receive only: AM has filters of its own for 12.5 and 25 kHz, SSB the 6.25 kHz one whatever "wide" says.
 typedef enum {
     TRX_DEMOD_FM,
     TRX_DEMOD_AM,
@@ -57,7 +57,9 @@ typedef enum {
 } trx_demod_t;
 void trx_set_demod(trx_demod_t demod);
 void trx_am_gain_reset(void);   // AM: the gain from the top again (a retune)
-uint8_t trx_am_gain_step(void); // AM, every 25 ms: the gain set from the RSSI; the dB taken off (0 outside AM)
+void trx_am_wide(void);         // AM of data (ACARS): the tones to 2400 Hz let through, until another demodulator
+// AM, every 25 ms: the gain set from the RSSI; returns the dB it is under FM's (negative: over; 0 outside AM)
+int8_t trx_am_gain_step(void);
 
 
 // The reference crystal's error taken off every frequency word from now on (freq_cal.h): ppb, positive raises them
@@ -88,10 +90,12 @@ void trx_dmr_af(bool on); // the raw audio out of the digital modes (to the base
 void trx_tx_tone(uint16_t hz1, uint16_t hz2, uint8_t gain);
 void trx_tx_tone_end(void);                   // the mic back
 void trx_tx_tone_hz(uint16_t hz);             // Tone1 to another frequency (the APRS AFSK), its phase goes on
-void trx_tx_tail(bool dcs, bool phase_shift); // the tail: DCS 134.4 Hz; CTCSS shifted 240 degrees, or 55 Hz
+void trx_tx_tail(bool dcs, int shift);        // the tail: DCS 134.4 Hz; CTCSS shifted 180 or 240 degrees, 0: 55 Hz
 void trx_tx_tail_end(void);                   // after the transmission
 void trx_tx_fsk(const uint8_t *data, uint32_t length, bool wide); // FFSK 1200 / 1800 Hz (MDC1200), waits till sent
 void trx_tx_baseband(bool on); // modulated by the baseband (DC coupled, SSB) instead of the mic; off: as before
+void trx_tx_tones(bool on);    // the carrier moved by the chip's own stopped tones (their gains, 0x70), or off: as before
+uint32_t trx_tx_tones_from(void); // when the chip began to count its steps then, systime_get_us()
 void trx_ssb_baseband(void);     // with the DMR settings: the SSB demodulator's audio to the baseband (ssb_radio.c)
 void trx_wide_baseband(bool on); // with the DMR settings: the widest filters to the baseband (TETRA, #669); off: as before
 // The RF gain fixed: the AGC at index 3, its gains (LNA short 9:8, LNA 7:5, mixer 4:3, PGA 2:0) these

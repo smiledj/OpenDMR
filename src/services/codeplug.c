@@ -668,7 +668,7 @@ int codeplug_set_all_power(uint8_t power)
  * Contacts: 24 bytes each from ADDR_CONTACTS in the flash part, free when the first byte of the name is 0xFF.
  * DTMF contacts: 32 bytes each in the EEPROM part, free when the first byte is 0xFF, or 0x00 (the last one held the
  * zone basic data in codeplugs from before 63 DTMF contacts). RX group lists: a byte a list from ADDR_RX_GROUP_LENGTH
- * (0: not in use), the lists of 80 bytes from ADDR_RX_GROUP.
+ * (its contacts + 1, 0: not in use), the lists of 80 bytes from ADDR_RX_GROUP; an erased one (0xFF) isn't in use either.
  */
 
 #define ADDR_CONTACTS        (FLASH_PART_OFFSET + 0x87620)
@@ -760,6 +760,19 @@ void codeplug_contacts_init(void)
 
     if (!flash_read(ADDR_RX_GROUP_LENGTH, rx_group_lengths, sizeof(rx_group_lengths))) {
         memset(rx_group_lengths, 0, sizeof(rx_group_lengths));
+    }
+    // Erased flash is no list: its length byte 0xFF, or a valid one over an erased record (a CPS that took erased ones
+    // for lists wrote them back so, #815)
+    for (int i = 0; i < CODEPLUG_RX_GROUPS_MAX; i++) {
+        uint16_t first_contact;
+
+        if ((rx_group_lengths[i] > (CODEPLUG_RX_GROUP_STORED + 1)) ||
+            ((rx_group_lengths[i] != 0) &&
+             flash_read(ADDR_RX_GROUP + (i * RX_GROUP_SIZE) + CODEPLUG_NAME_LENGTH, (uint8_t *)&first_contact,
+                        sizeof(first_contact)) &&
+             (first_contact == 0xFFFF))) {
+            rx_group_lengths[i] = 0;
+        }
     }
 }
 

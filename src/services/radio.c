@@ -48,6 +48,8 @@
 #include "dmr.h"
 #include "radio_fsm.h"
 #include "radio_internal.h"
+#include "settings.h"
+#include "ssb_tx.h"
 #include "p25_radio.h"
 
 #define RADIO_TASK_PRIORITY 4
@@ -218,6 +220,7 @@ static void receive_work(void)
 static void transmit_work(void)
 {
     tx_signal_update();
+    ssb_tx_level(settings.mic_gain_dmr);
     receive_work();
 }
 

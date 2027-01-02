@@ -36,8 +36,9 @@
 #include "ident_radio.h"
 
 /* The VFO scan's identification (#573): what a signal the sweep found is, one of the kinds checked in the scan page's
-   menu (scan_zones.h SCAN_IDENTIFY_x; none: the scan as without it). The digital modes first (ident_radio.h), then FM
-   for a carrier. What was found is kept until power off, and not looked at again for a minute. */
+   menu (scan_zones.h SCAN_IDENTIFY_x; none: the scan as without it). The digital modes first (ident_radio.h), then
+   TETRA (tetra_radio.h, #754), then FM for a carrier. What was found is kept until power off, and not looked at again
+   for a minute. */
 
 typedef enum {
     SCAN_IDENT_BUSY,

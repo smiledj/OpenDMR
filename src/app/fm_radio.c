@@ -59,6 +59,7 @@
 #include "custom_data.h"
 #include "power.h"
 #include "list_screen.h"
+#include "keymap.h"
 #include "fm_radio.h"
 #include "radio.h"
 #include "sound.h"
@@ -302,7 +303,7 @@ static bool handle(const ui_event_t *ev)
             }
             return false;
         case UI_EVENT_KEY_RELEASE:
-            if ((ev->key == UI_KEY_SK1) && !ev->long_press) {
+            if ((ev->key == UI_KEY_SK1) && keymap_side_alone(ev)) { // not after SK1 + another key
                 ui_pop();
             } else if ((ev->key == UI_KEY_RED) && !ev->long_press) {
                 if (digit_count > 0) {

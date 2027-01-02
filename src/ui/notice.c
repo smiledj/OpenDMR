@@ -101,6 +101,7 @@ static void icon(ui_notice_kind_t kind, int32_t cx, int32_t cy, theme_colour_t c
             wide_line(cx - 10, cy - 10, cx + 10, cy + 10, colour);
             wide_line(cx - 10, cy + 10, cx + 10, cy - 10, colour);
             break;
+        case UI_NOTICE_CALL:
         case UI_NOTICE_TX: { // an antenna: the mast, its tip, two waves each side
             uint16_t c = theme_colour(colour);
 

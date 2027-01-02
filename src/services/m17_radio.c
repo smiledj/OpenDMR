@@ -149,14 +149,29 @@ static struct { // what the last heard list has of this call (nxdn_radio.c: the 
     char dst[10];
 } listed;
 
+// A hotspot (MMDVMHost) sends its own callsign as the source and only now and then, the first time about 2 s into the
+// call, an LSF with the speaker's (m17_lsf_originator())
+static char source[10];  // the LSF's source: the caller, or the hotspot
+static bool relayed;     // call.src is the speaker behind that source
+#define LIST_FRAMES 100  // 4 s: no speaker's callsign by then: the source is listed
+
+static uint32_t call_streams; // stream frames this call (the delay log, the last heard list)
+
+static void list_call(void)
+{
+    if (call.src[0] && (strcmp(call.src, listed.src) || strcmp(call.dst, listed.dst))) {
+        last_heard_add_callsign(LAST_HEARD_TS_M17, call.src, call.dst);
+        memcpy(listed.src, call.src, sizeof(listed.src));
+        memcpy(listed.dst, call.dst, sizeof(listed.dst));
+    }
+}
+
 static void call_publish(void)
 {
     if (!call.active) {
         listed.src[0] = '\0'; // a new call of the same caller: to the top again
-    } else if (call.src[0] && (strcmp(call.src, listed.src) || strcmp(call.dst, listed.dst))) {
-        last_heard_add_callsign(LAST_HEARD_TS_M17, call.src, call.dst);
-        memcpy(listed.src, call.src, sizeof(listed.src));
-        memcpy(listed.dst, call.dst, sizeof(listed.dst));
+    } else if (relayed || (call_streams >= LIST_FRAMES)) {
+        list_call();
     }
 
     ui_event_t ev = {.type = UI_EVENT_DATA, .what = UI_DATA_SIGNAL};
@@ -164,13 +179,13 @@ static void call_publish(void)
     ui_post(&ev);
 }
 
-static uint32_t call_streams; // stream frames this call (the delay log)
-
 static void call_begin(void)
 {
     if (!call.active) {
         call_streams = 0;
         memset(&call, 0, sizeof(call));
+        source[0] = '\0';
+        relayed = false;
         call.active = true;
         c2dec_init(&mem.rx.dec);
         voice_play_prepare(); // the speaker on while the voice comes (the LSF is before it)
@@ -187,20 +202,32 @@ static void call_begin(void)
 
 static void call_end(void)
 {
+    list_call(); // a short call's
     call.active = false;
     voice_play_end(); // what is queued played out, then the speaker off
     call_publish();
 }
 
-// the LSF (from the frame or the LICH): the caller, and whether it is voice we can play
-static void lsf(void)
+// the LSF (from the frame, first: a new transmission; or from the LICH): the caller, and whether it is voice we can play
+static void lsf(bool first)
 {
-    char src[10], dst[10];
+    char src[10], dst[10], speaker[10];
     m17_address(rx.lsf + 6, src);
     m17_address(rx.lsf, dst);
     rx.lsf_valid = false;
     if (!call.active) {
         return;
+    }
+    if (first || strcmp(src, source)) {
+        list_call(); // the one before, its end not received
+        memcpy(source, src, sizeof(source));
+        relayed = false;
+    }
+    if (m17_lsf_originator(rx.lsf, speaker)) {
+        memcpy(src, speaker, sizeof(src));
+        relayed = true;
+    } else if (relayed) {
+        memcpy(src, call.src, sizeof(src)); // the LSFs between those with the speaker's
     }
     bool muted = !m17_lsf_voice(rx.lsf);
     if (strcmp(src, call.src) || strcmp(dst, call.dst) || (muted != call.muted)) {
@@ -286,7 +313,7 @@ static void on_dibit(void *ctx, int d)
         p25_ev_log(40, 0); // the delay log (p25_radio.c): an LSF received
         call_begin();
         last_frame = xTaskGetTickCount();
-        lsf();
+        lsf(true);
         break;
     case M17_RX_STREAM:
         log_stream();
@@ -303,10 +330,13 @@ static void on_dibit(void *ctx, int d)
         heard = true;
         call_begin();
         if (rx.lsf_valid) {
-            lsf();
+            lsf(false);
         }
         if (call_streams++ < 3) {
             p25_ev_log(41, rx.fn); // a stream frame received (arg: its number), before its decoding
+        }
+        if (call_streams == LIST_FRAMES) {
+            list_call();
         }
         voice(rx.stream, rx.metric <= VOICE_METRIC);
         if (rx.eos) {
@@ -426,7 +456,7 @@ static void transmit(void)
         if (ending) { // silence to the end of the stream frame
             memset(&pcm_tx[C2DEC_N * halves], 0, sizeof(int16_t) * C2DEC_N * (unsigned)(2 - halves));
             halves = 0;
-        } else if (sound_mic_take(&pcm_tx[C2DEC_N * halves])) {
+        } else if (sound_voice_take(&pcm_tx[C2DEC_N * halves])) {
             int16_t *x = &pcm_tx[C2DEC_N * halves];
             if (m17_tx_source == 1) { // the mic's timing, the sweep's samples
                 for (int i = 0; i < C2DEC_N; i++) {

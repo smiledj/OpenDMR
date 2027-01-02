@@ -58,7 +58,7 @@ typedef struct {
     int32_t latitude_e5;                     // 1/100000 degree, + north (position.h)
     int32_t longitude_e5;                    // ... + east
     uint32_t radius_m;                       // LRRP_HAS_RADIUS: the accuracy, whole metres
-    uint32_t altitude_m;                     // LRRP_HAS_ALTITUDE: whole metres
+    int32_t altitude_m;                      // LRRP_HAS_ALTITUDE: whole metres
     uint32_t speed_mps128;                   // LRRP_HAS_SPEED: horizontal speed in 1/128 m/s
     uint16_t direction;                      // LRRP_HAS_DIRECTION: degrees, 0 north, 90 east (2 degree steps)
     uint16_t year;                           // LRRP_HAS_TIME: the time of the position, UTC

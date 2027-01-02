@@ -32,8 +32,9 @@
  *
  * Auto: a key, the knob, a signal heard or a transmission light it, backlight_timeout seconds after dims it.
  * Squelch: the same, the time does not run while a signal is heard. Buttons: only the keys and the knob light it.
- * Manual: SK1 alone toggles it. Dim is display_backlight_percentage_off; a timeout of 0 keeps it lit. Only the input
- * task calls these, but the menu (display_apply_brightness()).
+ * Manual: the Backlight on/off key (Key settings; SK1 + Right by default) toggles it from any screen, also while the
+ * keypad is locked. Dim is display_backlight_percentage_off; a timeout of 0 keeps it lit. The input task drives the
+ * keys and knob, the menu the brightness (display_apply_brightness()), the UI task the Backlight on/off key.
  *
  * Lit, it is the day brightness, or the night one when "Auto night" is on and the auto theme's night period applies.
  */
@@ -186,18 +187,20 @@ void display_light_start(void)
     }
 }
 
-void display_light_key(bool sk1_alone)
+void display_light_key(void)
 {
-    if (!settings_valid()) {
-        return;
-    }
-    if (settings.backlight_mode == SETTINGS_BACKLIGHT_MANUAL) {
-        if (sk1_alone) {
-            light(!lit);
-        }
+    if (!settings_valid() || (settings.backlight_mode == SETTINGS_BACKLIGHT_MANUAL)) {
         return;
     }
     trigger(true);
+}
+
+void display_light_toggle(void)
+{
+    if (!settings_valid() || (settings.backlight_mode != SETTINGS_BACKLIGHT_MANUAL)) {
+        return;
+    }
+    light(!lit);
 }
 
 void display_light_sleep(bool on)

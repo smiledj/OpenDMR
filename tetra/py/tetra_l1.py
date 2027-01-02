@@ -245,18 +245,31 @@ def tch_s_block(frame_a, frame_b, e30):
 
 # Clause 21 / 22 / 18 / 14: the signalling of a group call (MAC-RESOURCE, LLC, MLE, CMCE), as type-1 bits
 
-def d_setup(call_id, calling_ssi, e2e=0, grant=3):
-    """14.7.1.12: D-SETUP of a speech group call (basic service: speech, encryption flag e2e, point-to-multipoint),
+def d_setup(call_id, calling_ssi, e2e=0, grant=3, private=False):
+    """14.7.1.12: D-SETUP of a speech call (basic service: speech, encryption flag e2e, point-to-multipoint or -point),
     the calling party's SSI in its type 2 elements"""
     b = bits_of(7, 5) + bits_of(call_id, 14) + bits_of(3, 4) + [0, 0]
-    b += bits_of(0, 3) + [e2e] + bits_of(1, 2) + bits_of(0, 2)  # basic service information (14.8.2)
+    b += bits_of(0, 3) + [e2e] + bits_of(0 if private else 1, 2) + bits_of(0, 2)  # basic service information (14.8.2)
     b += bits_of(grant, 2) + [0] + bits_of(0, 4)
     b += [1, 0, 0, 1] + bits_of(1, 2) + bits_of(calling_ssi, 24)  # O-bit; P: no notification, no temporary address,
     return b + [0]  # calling party SSI; no type 3 elements (M-bit 0)
 
 
-def d_tx_granted(call_id, talker_ssi):
-    """14.7.1.15: to all of a call: transmission granted to another user, the transmitting party's SSI"""
+def d_connect(call_id, grant=0):
+    """14.7.1.4: to the calling party of an individual call: no type 2 or 3 elements"""
+    return bits_of(2, 5) + bits_of(call_id, 14) + bits_of(3, 4) + [0, 0] + bits_of(grant, 2) + [0, 0, 0]
+
+
+def d_connect_ack(call_id, grant=3):
+    """14.7.1.5: to the called party, the same"""
+    return bits_of(3, 5) + bits_of(call_id, 14) + bits_of(3, 4) + bits_of(grant, 2) + [0, 0]
+
+
+def d_tx_granted(call_id, talker_ssi=None):
+    """14.7.1.15: to all of a call: transmission granted to another user, the transmitting party's SSI; None: to the one
+    addressed"""
+    if talker_ssi is None:
+        return bits_of(11, 5) + bits_of(call_id, 14) + bits_of(0, 2) + [0, 0, 0, 0]
     b = bits_of(11, 5) + bits_of(call_id, 14) + bits_of(3, 2) + [0, 0, 0]
     return b + [1, 0, 1] + bits_of(1, 2) + bits_of(talker_ssi, 24) + [0]
 

@@ -88,6 +88,7 @@
 #include "dmr_data.h"
 #include "lrrp.h"
 #include "sms.h"
+#include "call_alert.h"
 #include "sound.h"
 
 #define PCM_FRAMES    16  // 320 ms of decoded voice
@@ -109,7 +110,6 @@
                            // header goes out while the third is, the burst ready ~50 ms before it is due. After the
                            // first only, 1 call in 12 ran the FIFO dry between the header and the burst (2026-11-20)
 #define TX_GUARD      6    // symbols each side of a burst in its 144
-#define TX_END_MS     3000 // the engine's transmission ending (a repeater's hang time) at most, before receiving again
 #define DL_RUN        4    // repeater mode: its bursts in a row before transmitting on them (the engine: 4 timecodes)
 #define DL_FRESH_MS   100  // ... the last at most this old
 #define DL_CC_MS      1000 // ... one with our colour code at most this old
@@ -118,8 +118,7 @@
 
 #define OVERLAY_BSS __attribute__((section(".dmrs_bss"))) // after the vocoder's RAM (ckcpu.ld), not zeroed
 
-volatile uint32_t dmr_soft_enabled = 1;
-volatile uint32_t dmr_soft_tx = 1, dmr_soft_tx_low_power, dmr_soft_tx_stats[4];
+volatile uint32_t dmr_soft_tx_low_power, dmr_soft_tx_stats[4];
 volatile uint32_t dmr_soft_tx_gate = 1; // 0: the PA on in both timeslots (tests)
 volatile dmr_soft_stats_t dmr_soft_stats;
 // tests against known content (over the cable, the transmitter's vocoder_tx_test): not 0, each AMBE+2 frame played
@@ -183,6 +182,7 @@ static struct {
 static volatile bool wake_reset; // a new PTT
 volatile bool dmr_soft_wake_failed;
 volatile bool dmr_soft_answer_beep; // the start beep wanted once the repeater answers (the PTT release clears it)
+static volatile bool voice_on_air;       // the voice is keyed (not just waking the repeater), the PTT still held
 static bool answer_beeping;              // it plays: the voice waits
 static TickType_t answer_beep_at;
 #define ANSWER_BEEP_MAX_MS 300 // the voice waits for the beep at most this long (50 ms, out of the FIFO ~30 ms later)
@@ -353,6 +353,7 @@ static void data_burst(int ts, uint8_t dt, const dmr_burst_t *b)
     if (dt == DMR_DT_CSBK) {
         if (dmr_crc_ccitt_check(info, DMR_MASK_CSBK)) {
             dmr_soft_stats.csbks++;
+            call_alert_received(info);
         }
         return;
     }
@@ -473,8 +474,13 @@ static void on_burst(void *ctx, const dmr_burst_t *b)
     }
     if (DMR_SYNC_IS_DATA(b->sync)) {
         uint8_t cc, dt, lc[12];
+        bool known = dmr_slot_type(b->bits, &cc, &dt);
+        if (known && (dt == DMR_DT_IDLE) && ((s->cc < 0) || (cc == s->cc))) {
+            return; // a hotspot sends idle in a call while the next voice is late, then goes on where it was in the
+                    // superframe: with the superframe given up here, up to 300 ms of voice more were lost (#745)
+        }
         s->pos = -1;
-        if (!dmr_slot_type(b->bits, &cc, &dt) || !cc_ok(cc)) {
+        if (!known || !cc_ok(cc)) {
             return;
         }
         if ((dt == DMR_DT_CSBK) || (dt == DMR_DT_DATA_HEADER) || (dt == DMR_DT_RATE_12) || (dt == DMR_DT_RATE_34) ||
@@ -690,6 +696,7 @@ static void soft_transmit(bool rmo, uint32_t reset_at)
         radio_phy_tx_pa_later(false);
         p25_ev_log(35, keyed);
         if (keyed) {
+            voice_on_air = true;
             dmr_soft_rmo_stats[3] = p25_phy_tx_reset_us - reset_at;
             if (dmr_soft_tx_gate) {
                 radio_phy_tx_gate_at((dmr_soft_rmo_pa_us > 0) ? (p25_phy_tx_reset_us + (uint32_t)dmr_soft_rmo_pa_us) : 0);
@@ -705,13 +712,14 @@ static void soft_transmit(bool rmo, uint32_t reset_at)
         }
         if (!afrx_ptt_held()) {
             ending = true;
+            voice_on_air = false; // now: the PTT pressed again meanwhile is a new transmission
         }
         if (ending && (nf == 0) && (pos == 0)) {
             break; // the superframe finished
         }
         if (ending) {
             memcpy(ambe[nf], silence, DMR_AMBE_BYTES);
-        } else if (sound_mic_take(&pcm[80 * halves])) {
+        } else if (sound_voice_take(&pcm[80 * halves])) {
             if (++halves < 2) {
                 continue;
             }
@@ -733,6 +741,7 @@ static void soft_transmit(bool rmo, uint32_t reset_at)
                 if (!keyed) {
                     break;
                 }
+                voice_on_air = true;
                 if (dmr_soft_tx_gate) {
                     radio_phy_tx_gate(true); // the PA on for our timeslot only
                 }
@@ -771,6 +780,7 @@ static void soft_transmit(bool rmo, uint32_t reset_at)
     }
     uint32_t underruns = afrx_fifo_finish(keyed);
     radio_phy_tx_gate(false);
+    voice_on_air = false;
     if (keyed) {
         dmr_soft_tx_stats[3] = underruns;
     }
@@ -870,7 +880,7 @@ static bool tx_ready(void)
         wake.sent = 0;
         answer_beeping = false;
     }
-    if (!dmr_soft_tx || !rmo()) {
+    if (!rmo()) {
         return true;
     }
     if (downlink_ok()) {
@@ -882,15 +892,13 @@ static bool tx_ready(void)
     return (wake.sent == 0) || ((xTaskGetTickCount() - wake.at) >= pdMS_TO_TICKS(WAKE_RETRY_MS));
 }
 
-// The PTT held: the recording and the playback are off (afrx.c). In software: direct mode; repeater mode on the
-// repeater's time line, or its wake-up (then receiving again, tx_ready()); dmr_soft_tx 0: the engine transmits from
-// its receive state from scratch, until the PTT is released and its transmission (a repeater's hang time) is over
 // Repeater mode: true, the transmission planned on the repeater's time line (*reset_at); false: a wake-up sent (then
 // receiving until tx_ready()), or the wake-ups given up (dmr_soft_wake_failed)
 static bool rmo_access(uint32_t *reset_at)
 {
     if (downlink_ok() && rmo_plan(reset_at)) {
         dmr_soft_rmo_stats[1]++;
+        wake.sent = 0; // it answers: not waking it any more
         return true;
     }
     if (wake.sent > codeplugGetRepeaterWakeAttempts()) {
@@ -905,28 +913,16 @@ static bool rmo_access(uint32_t *reset_at)
     return false;
 }
 
+// The PTT held: the recording and the playback are off (afrx.c). Direct mode; repeater mode on the repeater's time
+// line, or its wake-up (then receiving again, tx_ready())
 static void transmit(void)
 {
-    if (dmr_soft_tx && !rmo()) {
+    uint32_t reset_at;
+
+    if (!rmo()) {
         soft_transmit(false, 0);
-        return;
-    }
-    if (dmr_soft_tx) {
-        uint32_t reset_at;
-        if (rmo_access(&reset_at)) {
-            soft_transmit(true, reset_at);
-        }
-        return;
-    }
-    dmr_engine_resume();
-    dmr_engine_transmit(true);
-    while (afrx_ptt_held()) {
-        vTaskDelay(pdMS_TO_TICKS(5));
-    }
-    dmr_engine_transmit(false);
-    TickType_t t0 = xTaskGetTickCount();
-    while (dmr_engine_transmitting() && ((xTaskGetTickCount() - t0) < pdMS_TO_TICKS(TX_END_MS))) {
-        vTaskDelay(pdMS_TO_TICKS(5));
+    } else if (rmo_access(&reset_at)) {
+        soft_transmit(true, reset_at);
     }
 }
 
@@ -934,8 +930,7 @@ static void transmit(void)
    In software as the voice: each burst's 10 octets (a CSBK, a data header) with their CRC-CCITT and the data type's
    mask, or a data block's 12 as they are, through the BPTC (196,96) with the MS data sync, all into the FIFO (12 pairs
    of blocks fit), the transmitter keyed at once in direct mode, on the repeater's time line in repeater mode (woken
-   first: data() asked again until it answers). dmr_soft_tx 0: the engine sends them (HRC7000SendDataBursts()), the
-   recording off meanwhile (afrx.c), the engine resumed, then back to receiving in software. */
+   first: data() asked again until it answers), the recording off meanwhile (afrx.c). */
 #define DATA_MS 5000 // the bursts sent at most (a repeater woken first)
 
 static const afrx_ops_t ops;
@@ -1004,49 +999,24 @@ static bool soft_data(bool rmo, uint32_t reset_at)
 
 static void data(void)
 {
-    if (dmr_soft_tx) {
-        uint32_t reset_at = 0;
-        bool r = rmo();
-        if (data_cancel) {
-            data_failed = true;
-            data_pending = false;
-            return;
-        }
-        if (r && !rmo_access(&reset_at)) {
-            if (dmr_soft_wake_failed) { // no repeater
-                data_failed = true;
-                data_pending = false;
-            } else {
-                afrx_data(); // again once the repeater answers (tx_ready())
-            }
-            return;
-        }
-        data_failed = !soft_data(r, reset_at);
+    uint32_t reset_at = 0;
+    bool r = rmo();
+
+    if (data_cancel) {
+        data_failed = true;
         data_pending = false;
         return;
     }
-    dmr_engine_resume();
-    uint8_t types[DMR_DATA_BURSTS_MAX], lengths[DMR_DATA_BURSTS_MAX], payloads[DMR_DATA_BURSTS_MAX][12];
-    for (int i = 0; i < data_req.count; i++) {
-        types[i] = data_req.burst[i].type;
-        lengths[i] = data_req.burst[i].length;
-        memcpy(payloads[i], data_req.burst[i].payload, 12);
+    if (r && !rmo_access(&reset_at)) {
+        if (dmr_soft_wake_failed) { // no repeater
+            data_failed = true;
+            data_pending = false;
+        } else {
+            afrx_data(); // again once the repeater answers (tx_ready())
+        }
+        return;
     }
-    bool ok = (data_req.count <= DMR_DATA_BURSTS_MAX) &&
-              HRC7000SendDataBursts(types, lengths, (const uint8_t(*)[12])payloads, data_req.count);
-    TickType_t t0 = xTaskGetTickCount();
-    while (ok && !HRC7000DataBurstsDone() && !data_cancel && ((xTaskGetTickCount() - t0) < pdMS_TO_TICKS(DATA_MS))) {
-        vTaskDelay(pdMS_TO_TICKS(5));
-    }
-    if (ok && !HRC7000DataBurstsDone()) {
-        HRC7000AbortDataBursts(); // cancelled, or too long
-        ok = false;
-    }
-    data_failed = !ok || HRC7000DataBurstsFailed();
-    t0 = xTaskGetTickCount();
-    while (dmr_engine_transmitting() && ((xTaskGetTickCount() - t0) < pdMS_TO_TICKS(TX_END_MS))) {
-        vTaskDelay(pdMS_TO_TICKS(5));
-    }
+    data_failed = !soft_data(r, reset_at);
     data_pending = false;
 }
 
@@ -1112,7 +1082,7 @@ static const afrx_ops_t ops = {
 
 bool dmr_soft_wanted(void)
 {
-    return dmr_soft_enabled && (settingsUsbMode != USB_MODE_HOTSPOT);
+    return settingsUsbMode != USB_MODE_HOTSPOT;
 }
 
 void dmr_soft_start(void)
@@ -1146,6 +1116,16 @@ void dmr_soft_ptt(bool on)
         dmr_soft_answer_beep = false;
     }
     afrx_ptt(on);
+}
+
+bool dmr_soft_voice_on_air(void)
+{
+    return afrx_running(&ops) && voice_on_air;
+}
+
+bool dmr_soft_waking(void)
+{
+    return afrx_running(&ops) && (wake.sent > 0) && !dmr_soft_wake_failed;
 }
 
 bool dmr_soft_transmitting(void)

@@ -51,7 +51,8 @@ bool aprs_parse(const uint8_t *frame, int length, aprs_packet_t *out);
 
 // An APRS message (APRS 1.0.1 chapter 14, ":ADDRESSEE:text{id"), its acknowledgement (":ADDRESSEE:ackid") or
 // rejection ("rejid"). The reply-ack form ("{MM}AA", aprs.org/aprs11/replyacks.txt) gives the id MM. Telemetry
-// definitions (PARM. UNIT. EQNS. BITS.) are not messages
+// definitions (PARM. UNIT. EQNS. BITS.) are not messages. One in a third-party packet ("}FROM>TO,PATH::ADDRESSEE:text",
+// from the Internet through a gateway) is from FROM, not from the gateway
 #define APRS_MESSAGE_TEXT_MAX 68 // 67 octets and its 0
 #define APRS_MESSAGE_ID_MAX   6  // 5 characters and its 0
 

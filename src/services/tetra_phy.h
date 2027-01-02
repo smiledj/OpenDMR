@@ -115,8 +115,7 @@ typedef struct {
     tetra_dm_fn on_dm;
     void *ctx;
     uint8_t dm_sch_s[60];  // the last direct mode SCH/S
-    uint8_t speech_mask;   // the timeslots (bit tn) whose normal bursts are tried as speech ...
-    bool speech_first;     // ... before SCH/F (the call's channel known from its set-up)
+    uint8_t speech_mask;   // the timeslots (bit tn) whose normal bursts are tried as speech
     uint8_t signal_mask;   // the timeslots (bit tn) whose normal bursts are tried as SCH/F (tetra_phy_init(): all)
     // the last burst's phase changes (Q8 of pi/4), for tests
     int16_t z[255];

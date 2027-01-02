@@ -41,7 +41,8 @@
 // SYSINFO, a lock found or lost, a call's change: the screens told (UI_DATA_SIGNAL).
 // The calls on the cell followed from its signalling (tetra_mac.c); with the voice on (tetra_radio_set_voice(), off at
 // power on and never saved) the speech of a call on this carrier played (tetra_codec.c), unless the call is
-// encrypted or could be: encrypted speech is never decoded.
+// encrypted or could be: encrypted speech is never decoded. Only the groups the DMR filter of the editing screen takes
+// (dmr_tg_filter()) are played and count as a call; their talkers go into Last heard (#746).
 
 typedef struct {
     bool locked;       // the cell's bursts followed, a SYNC decoded since they were found
@@ -51,6 +52,7 @@ typedef struct {
     tetra_call_t call; // the call followed (call.active)
     bool encrypted;    // the call is encrypted, or could be (tetra_mac_call_encrypted())
     bool playing;      // the call's speech played
+    bool wanted;       // the call passes the group filter
     uint32_t seq;      // counts the changes (the screen redraws on a new one)
 } tetra_result_t;
 
@@ -72,7 +74,8 @@ void tetra_radio_set_voice(bool on);
 bool tetra_radio_voice(void);
 // The cell the receiver follows (it runs, is locked and has decoded a SYNC): its result; false: none
 bool tetra_radio_cell(tetra_result_t *out);
-// A call on that cell (or in direct mode) on the carrier received, not encrypted: heard with the voice on
+// A call on that cell (or in direct mode) on the carrier received, not encrypted, of a group wanted: heard with the
+// voice on
 bool tetra_radio_call(void);
 
 #endif

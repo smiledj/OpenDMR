@@ -46,13 +46,14 @@
 #define APRS_DMR_MAX_BURSTS       12
 #define APRS_DMR_SPEED_UNKNOWN    0xFFFFu
 #define APRS_DMR_COURSE_UNKNOWN   0xFFFFu
+#define APRS_DMR_HEIGHT_UNKNOWN   INT16_MIN
 
 // the bursts of a position report (dmr_data.h); at most APRS_DMR_MAX_BURSTS (the HR_C7000's way takes 12)
 typedef dmr_data_tx_t aprs_dmr_tx_t;
 
 // Build the preamble CSBKs, data header and Rate 1/2 blocks for one position. Coordinates are 1e-7 degrees.
-// Speed is knots, course degrees; use the *_UNKNOWN values when they aren't available.
+// Speed is knots, course degrees, height metres; use the *_UNKNOWN values when they aren't available.
 bool aprs_dmr_build_position(int32_t latitude_e7, int32_t longitude_e7, uint16_t speed_knots, uint16_t course,
-                             uint32_t destination, uint32_t source, aprs_dmr_tx_t *tx);
+                             int16_t height_m, uint32_t destination, uint32_t source, aprs_dmr_tx_t *tx);
 
 #endif

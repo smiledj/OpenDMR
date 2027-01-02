@@ -10,7 +10,7 @@
 - DMR 用我们自己的 AMBE+2 兼容声码器（子模块 `vocoder/`），P25 用我们自己的 IMBE 声码器和空中接口（子模块 `p25/`），
   **不含任何原厂代码**。
 
-功能：DMR / FM / **P25**（Phase 1 直通组呼）/ **NXDN**（NXDN48 直通组呼和个呼）/ **M17** / **YSF**（System Fusion DN 直通）/ **D-STAR** 收发、信道和 VFO、扫描、双守、联系人、最近通话、FM 收音机、GPS、APRS 信标、业余卫星过境、SSTV 图片收发（14 种模式，可从卫星过境进入）、
+功能：DMR / FM / **P25**（Phase 1 直通组呼）/ **NXDN**（NXDN48 直通组呼和个呼）/ **M17** / **YSF**（System Fusion DN 直通）/ **D-STAR** 收发、信道和 VFO、扫描、双守、联系人、最近通话、FM 收音机、GPS、APRS 信标、业余卫星过境、SSTV 图片收发（14 种模式，可从卫星过境进入）、ACARS 接收（飞机的文字报文）、NOAA 天气广播和警报（SAME）、
 DMR 热点（MMDVM）、VOX、可自定义的按键……见 [使用说明书](docs/manual.md)。
 
 <p align="center">
@@ -153,7 +153,7 @@ py tools\release\make_release.py --publish    # 再建 GitHub Release（tag v<�
 | [rogerclarkmelbourne/DM32](https://github.com/rogerclarkmelbourne/DM32) | DM-32 Flash 备份 / 写入脚本（引导程序握手） |
 | [M7OCM/DM-32UV](https://github.com/M7OCM/DM-32UV) | 原厂 CPS 和各版本原厂固件存档（恢复原厂用） |
 | [infamy/DM32-Protocol-Spec](https://github.com/infamy/DM32-Protocol-Spec) | DM-32 写频串口协议 |
-| [gzalo/RadioFoundry](https://github.com/gzalo/RadioFoundry) | 另一个开源 DMR 固件，支持 DM-32UV |
+| [RadioFoundry/RadioFoundry](https://github.com/RadioFoundry/RadioFoundry) | 另一个开源 DMR 固件，支持 DM-32UV |
 
 ## 许可
 

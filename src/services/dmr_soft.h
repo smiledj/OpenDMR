@@ -28,7 +28,7 @@
 
 // The DMR receiver in software (dmr_soft.c): the FM discriminator recorded and demodulated as NXDN and M17 are,
 // instead of the HR_C7000's own DMR receive; voice and data (APRS) transmitted in software too, direct and repeater
-// mode; unconfirmed data packets received. On a DMR channel (not in hotspot mode) while dmr_soft_enabled.
+// mode; unconfirmed data packets received. On a DMR channel (not in hotspot mode).
 #ifndef DMR_SOFT_H
 #define DMR_SOFT_H
 
@@ -37,16 +37,14 @@
 
 #include "dmr_data.h"
 
-extern volatile uint32_t dmr_soft_enabled; // 0: the HR_C7000 receives (over the cable: A / B tests)
-// transmitted in software too, direct and repeater mode (0: the HR_C7000 engine transmits); 50 mW (tests side by side);
-// counters of the last transmission: calls, bursts, AMBE frames encoded, FIFO underruns
-extern volatile uint32_t dmr_soft_tx, dmr_soft_tx_low_power, dmr_soft_tx_stats[4];
+// transmitted with 50 mW (tests side by side); counters of the last transmission: calls, bursts, AMBE frames encoded, FIFO underruns
+extern volatile uint32_t dmr_soft_tx_low_power, dmr_soft_tx_stats[4];
 
 bool dmr_soft_wanted(void); // a DMR channel would be received in software now
 void dmr_soft_start(void);
 void dmr_soft_stop(void);
 // APRS over DMR with the software receiver running (dmr.c): the bursts sent in software (direct mode, or the repeater
-// woken first; dmr_soft_tx 0: by the engine); false: not running (the engine's own way then)
+// woken first); false: not running (the engine's own way then)
 bool dmr_soft_send_data(const dmr_data_tx_t *tx);
 bool dmr_soft_data_busy(void);
 bool dmr_soft_data_failed(void);
@@ -54,6 +52,8 @@ void dmr_soft_data_cancel(void);
 bool dmr_soft_running(void);
 void dmr_soft_ptt(bool on);       // the PTT: the recording off, the transmission (dmr.c)
 bool dmr_soft_transmitting(void); // the PTT held, or the transmission still ending
+bool dmr_soft_voice_on_air(void); // the voice is on the air (not just waking the repeater), the PTT held
+bool dmr_soft_waking(void);       // repeater mode: a wake-up sent, the repeater not answering yet
 bool dmr_soft_has_sync(void);     // a DMR signal's time line followed (scan)
 bool dmr_soft_busy(void);         // a call on the channel now
 // repeater mode: the repeater didn't answer the wake-ups (the PTT pressed again clears it)

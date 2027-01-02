@@ -66,10 +66,18 @@ static void on_speech(void *ctx, uint8_t tn, const uint8_t *a, const uint8_t *b,
     }
 }
 
+static uint32_t group; // the only one wanted, as the radio's filter (0: all)
+
+static bool wanted(uint32_t called, uint32_t talker)
+{
+    (void)talker;
+    return called == group;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) {
-        fprintf(stderr, "usage: tetra_rx FILE [CHUNK [SPEECH [FRAMES]]]\n");
+        fprintf(stderr, "usage: tetra_rx FILE [CHUNK [SPEECH [FRAMES [GROUP]]]]\n");
         return 2;
     }
     FILE *f = fopen(argv[1], "rb");
@@ -80,6 +88,8 @@ int main(int argc, char **argv)
     int chunk = (argc > 2) ? atoi(argv[2]) : 256;
     tetra_phy_init(&phy);
     tetra_mac_init(&mac);
+    group = (argc > 5) ? (uint32_t)strtoul(argv[5], NULL, 10) : 0;
+    mac.wanted = group ? wanted : NULL;
     tetra_acelp_init(&acelp);
     phy.on_signal = on_signal;
     phy.on_speech = on_speech;
@@ -90,6 +100,7 @@ int main(int argc, char **argv)
     size_t n;
     bool had_sync = false, had_sysinfo = false, encrypted_seen = false;
     uint32_t talker_seen = 0;
+    uint16_t id_shown = 0;
     uint32_t samples = 0;
     while ((n = fread(x, 2, (size_t)chunk, f)) > 0) {
         tetra_phy_samples(&phy, x, (int)n);
@@ -104,6 +115,7 @@ int main(int argc, char **argv)
         }
         if (mac.dmo && !phy.cell.dmo) {
             tetra_mac_init(&mac); // a cell after direct mode: nothing of it kept, its encryption not known yet
+            mac.wanted = group ? wanted : NULL;
         }
         if (phy.cell.sysinfo_valid) {
             tetra_mac_cell(&mac, phy.cell.main_carrier, phy.cell.bs_service);
@@ -111,15 +123,15 @@ int main(int argc, char **argv)
         tetra_mac_tick(&mac, phy.clock, 100); // 1.4 s
         phy.speech_mask = tetra_mac_traffic_mask(&mac, phy.fn);
         phy.signal_mask = tetra_mac_signal_mask(&mac);
-        phy.speech_first = mac.call.active && mac.call.setup_seen;
         if (mac.call.active) {
             encrypted_seen = tetra_mac_call_encrypted(&mac);
         }
         if (mac.call.talker) {
             talker_seen = mac.call.talker;
         }
-        if (mac.call.active != call_shown) {
+        if ((mac.call.active != call_shown) || (mac.call.active && (mac.call.call_id != id_shown))) {
             call_shown = mac.call.active;
+            id_shown = mac.call.call_id;
             if (call_shown) {
                 printf("call at %.3f s: id %u to %u from %u, timeslots 0x%X, %s%s\n", samples / 38400.0,
                        mac.call.call_id, mac.call.called, mac.call.talker, mac.call.tn_mask,

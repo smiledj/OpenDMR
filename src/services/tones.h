@@ -29,6 +29,7 @@
 #ifndef DM32_TONES_H
 #define DM32_TONES_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -38,16 +39,27 @@
 #define TONES_DCS_INVERTED 0x4000
 #define TONES_DCS_CODE     0x0FFF
 
-// One list of all of them, for stepping: none, the CTCSS tones, the DCS codes, the inverted DCS codes
+// ... and receive only (#800): a steady tone that opens the squelch until the signal (or the alert) ends, its Hz in BCD.
+// 1050 Hz: the alarm of weather radio (alarm_tone.h); 1750 Hz: a repeater's call. In the codeplug as they are here
+#define TONES_ALARM      0x4000 // without TONES_DCS
+#define TONES_ALARM_1050 (TONES_ALARM | 0x1050)
+#define TONES_ALARM_1750 (TONES_ALARM | 0x1750)
+
+static inline bool tones_is_alarm(uint16_t tone)
+{
+    return (tone & (TONES_DCS | TONES_ALARM)) == TONES_ALARM;
+}
+
+// One list of all of them, for stepping: none, the CTCSS tones, the alarm tones, the DCS codes, the inverted DCS codes
 int tones_count(void);
 int tones_position(uint16_t tone); // 0 (none) for a tone not in the list
 uint16_t tones_at(int position);
-uint16_t tones_step(uint16_t tone, int step); // stops at the ends
+uint16_t tones_step(uint16_t tone, int step, bool transmit); // stops at the ends; transmit: past the alarm tones
 
 // A tone as the FD6818 reads it (trx_css_scan_read()): a DCS code as it is, CTCSS the standard tone nearest to it;
 // CODEPLUG_CSS_NONE: none within 2 Hz
 uint16_t tones_standard(uint16_t reading);
 
-void tones_format(uint16_t tone, char *out, size_t size); // "88.5Hz", "D023N", "" for none
+void tones_format(uint16_t tone, char *out, size_t size); // "88.5Hz", "1050Hz", "D023N", "" for none
 
 #endif

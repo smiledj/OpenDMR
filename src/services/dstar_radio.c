@@ -490,7 +490,7 @@ static void transmit(void)
     int halves = 0;
     uint32_t n = 0;
     while (started && afrx_ptt_held()) {
-        if (!sound_mic_take(&mic[80 * halves])) {
+        if (!sound_voice_take(&mic[80 * halves])) {
             vTaskDelay(pdMS_TO_TICKS(2));
             continue;
         }

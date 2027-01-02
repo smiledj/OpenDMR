@@ -68,7 +68,7 @@ try:
     check('1. short * : a temp lockout, the scan on', s['lockouts'] == '0,1,0' and s['scan'] != 'off', s['lockouts'])
     check('1. the scan no longer stops on 144.100', stays_off())
     stop_scan()
-    s = rx.main_menu('Scan lockouts')
+    s = rx.main_menu('Tools', 'Scan lockouts')
     check('1. the list: 144.10000 Temp', s.get('row') == '144.10000' and s.get('value') == 'Temp', '%s / %s' % (s.get('row'), s.get('value')))
     rx.row('Unlock all')
     rx.key('green', settle=0.3)

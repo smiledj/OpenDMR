@@ -26,14 +26,20 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-// The SSTV images in the data flash (#662): the window's 0x300000 - 0x4FF000 (the OpenGD77 ID database's limit in
-// the CPS is 0x300000, ours starts at 0x4FF000 or higher), shared with the CPS. Two slots: the image received last, and
-// the image to send (written by the CPS). A slot (little endian):
+// The SSTV images in the data flash (#662, #778): the window's 0x300000 - 0x4FF000 (the OpenGD77 ID database's limit in
+// the CPS is 0x300000, ours starts at 0x4FF000 or higher), shared with the CPS: the image to send at SSTV_STORE_TX
+// (written by the CPS), the received ones anywhere else, each from a sector's start, as many as fit (17 of Robot 36,
+// 3 of PD 120); when the area is full, a new one takes the oldest one's place. An image (little endian):
 //   +0      "SSTV", version (1), the mode's VIS code, 2 reserved; cols, lines, frames, record (u16 each); the time
-//           (u32, seconds since 1970, 0: not known); the frequency (u32, 10 Hz); the tone's offset (i16, Hz); to +64
+//           (u32, seconds since 1970, 0: not known); the frequency (u32, 10 Hz); the tone's offset (i16, Hz), 2
+//           reserved; +28 a received image's number (u32, counted on: the newest has the highest; 0 or 0xFFFFFFFF:
+//           from before #778, at 0x300000); to +64
 //   +256    a byte a frame: 0xFF not there yet, 0x00 written (programmed after its record: no erase while it fills)
 //   +1024   the end: 0xFF still coming (or cut by a power off), 0x00 complete, 0x0F ended early
 //   +4096   the frames' records (sstv_modes.h), frame k at k * record
+// To find the received ones: from the area's start, a sector whose header is one and has its first SSTV_STORE_SHOWN
+// frames is an image, the next is looked for after its last frame there (else in the next sector). None is at
+// SSTV_STORE_TX, and one that reaches into the image to send is no longer whole: not one of them.
 #ifndef SSTV_STORE_H
 #define SSTV_STORE_H
 
@@ -43,10 +49,10 @@
 #include "sstv_modes.h"
 
 #define SSTV_STORE_BASE    0x300000 // window addresses
+#define SSTV_STORE_TX      0x400000 // the image to send
 #define SSTV_STORE_END     0x4FF000
-#define SSTV_SLOT_RX       0
-#define SSTV_SLOT_TX       1
-#define SSTV_SLOTS         2
+#define SSTV_STORE_IMAGES  64       // received images held at most
+#define SSTV_STORE_SHOWN   16       // frames a received image has at least (less: a false start, not kept)
 #define SSTV_SLOT_HEAD     64
 #define SSTV_SLOT_MARKS    256
 #define SSTV_SLOT_END_MARK 1024
@@ -59,30 +65,38 @@ typedef struct {
     bool valid;         // a header of one of our modes
     sstv_mode mode;
     uint16_t frames;    // the mode's
-    uint16_t written;   // frames there (their marks)
+    uint16_t written;   // frames there from the first on (their marks)
     uint8_t end;        // SSTV_END_x
     uint32_t time;
     uint32_t freq;
     int16_t offset;
+    uint32_t number;    // a received image's (0: from before the numbers)
 } sstv_slot_info;
 
-uint32_t sstv_store_slot(int slot); // its window address
-bool sstv_store_info(int slot, sstv_slot_info *info);
-bool sstv_store_record(int slot, const sstv_mode_info *m, int frame, uint8_t *record); // false: not there or unreadable
-
-// Writing a slot frame by frame (one writer at a time: sstv_rx.c's task), the sectors erased ahead of the records
 typedef struct {
-    int slot;
+    uint32_t base;      // its window address
+    uint32_t number;
+} sstv_store_image;
+
+bool sstv_store_info(uint32_t base, sstv_slot_info *info); // the image at base (false: none)
+bool sstv_store_record(uint32_t base, const sstv_mode_info *m, int frame, uint8_t *record); // false: unreadable
+int sstv_store_list(sstv_store_image images[SSTV_STORE_IMAGES]); // the received ones, the newest first
+int sstv_store_newest(uint32_t *base);                           // how many, and the newest (0: none)
+
+// Writing a received image frame by frame (one writer: sstv_rx.c's task), the sectors erased ahead of the records: an
+// older image in its way goes when its first sector is reached, so a short one costs few
+typedef struct {
+    uint32_t base;
     const sstv_mode_info *m;
     uint32_t erased_to; // window address: the sectors below it erased
+    uint32_t limit;     // the end of the whole image's last sector
 } sstv_store_writer;
 
-bool sstv_store_begin(sstv_store_writer *w, int slot, sstv_mode mode, uint32_t time, uint32_t freq, int16_t offset);
+bool sstv_store_begin(sstv_store_writer *w, sstv_mode mode, uint32_t time, uint32_t freq, int16_t offset);
 bool sstv_store_put(sstv_store_writer *w, int frame, const uint8_t *record);
 bool sstv_store_end(sstv_store_writer *w, uint8_t end);
 
-// Clear a slot: erase its header sector so it is no longer a valid image (the data under it is left, but the slot
-// reads as empty: no header "SSTV"). A new reception or a CPS write begins over it again.
-bool sstv_store_clear(int slot);
+// Delete an image: its header's sector erased (the data under it stay until another image is written there)
+bool sstv_store_delete(uint32_t base);
 
 #endif

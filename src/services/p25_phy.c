@@ -240,7 +240,10 @@ int nxdn_af_capture(int halves, uint32_t fm_bandwidth, int work_mode)
    - AFREC_8K: the samples whole, resampled to 8 kHz by a polyphase low-pass (5 up, 24 down: 56 taps a phase, flat to
      3.3 kHz within 0.4 dB, -49 dB from 4.7 kHz; 0.73 ms late): the audio played (SSB, the APRS channel's FM), its
      level as the old 8 kHz recording's (measured: the same within 0.3 dB);
-   - AFREC_38K4: the samples whole (TETRA).
+   - AFREC_38K4: the samples whole (TETRA);
+   - AFREC_8K_IQ: 7.2 - 9.8 kHz (SSB with the oscillator 10 kHz beside the carrier) as a complex signal at 8 kHz, by a
+     polyphase filter for one side of the spectrum only (5 up, 24 down: 32 complex taps a phase; what comes down into
+     +-3 kHz at least 50 dB less, the FD6818's fall there made good).
    The samples' clock: afrec_edge() times the end of a half (spinning for it) against the input samples' count. */
 #define NXDN_FM_WORK_MODE 0x80
 #define NXDN_FM_DEV       (*(volatile uint32_t *)(MODEM_REG_BASE + 0x0504))
@@ -272,6 +275,7 @@ static int16_t rs_line[2 * RS_LINE]; // AFREC_8K: the history, rs_line[at + RS_L
 static uint32_t rs_at;             // the last's place
 static uint32_t rs_next;           // samples to take until the next output
 static uint8_t rs_phase;           // its phase (fifths of a sample)
+volatile uint16_t afrec_peak;
 volatile uint32_t afrec_stats[6];  // halves, samples lost (the ring full), halves lost (the tick late), the tick's max
                                    // us, its us in all, samples taken
 
@@ -282,6 +286,23 @@ static const int16_t RS_TAPS[5][RS_T] = {
     {8, 42, 108, 189, 257, 276, 220, 84, -102, -280, -375, -331, -132, 174, 482, 660, 596, 253, -303, -895, -1279, -1218, -558, 697, 2369, 4134, 5607, 6444, 6444, 5607, 4134, 2369, 697, -558, -1218, -1279, -895, -303, 253, 596, 660, 482, 174, -132, -331, -375, -280, -102, 84, 220, 276, 257, 189, 108, 42, 8},
     {12, 53, 124, 205, 266, 272, 199, 49, -141, -308, -379, -303, -77, 239, 532, 669, 550, 154, -426, -997, -1309, -1136, -351, 1007, 2726, 4464, 5834, 6514, 6340, 5354, 3792, 2015, 404, -740, -1275, -1231, -785, -182, 342, 632, 641, 426, 108, -183, -353, -366, -249, -64, 117, 238, 278, 246, 173, 93, 32, 6},
     {17, 65, 140, 220, 272, 264, 174, 13, -178, -332, -377, -269, -18, 304, 576, 668, 491, 48, -548, -1088, -1320, -1029, -121, 1331, 3085, 4780, 6033, 6549, 6202, 5077, 3441, 1668, 131, -897, -1308, -1167, -669, -64, 422, 655, 612, 366, 44, -229, -368, -351, -215, -25, 147, 253, 277, 234, 156, 78, 24, -174},
+};
+
+// AFREC_8K_IQ's: phase k's tap j on the sample j before (least squares, 160 complex taps at 192 kHz, x 5), Q15
+#define IQ_T 32
+static const int16_t IQ_RE[5][IQ_T] = {
+    {-28, -918, 1229, -570, -246, 2110, -297, -2392, 1512, 488, -4803, 5192, 2873, -3269, -6403, 4379, 3343, 2890, -7092, -2253, 4662, 3033, -4863, 1509, 458, -2255, 342, 1977, -730, -20, 889, -886},
+    {-220, -606, 1172, -785, -9, 2650, -1919, -1111, 1510, -396, -4364, 6751, 1303, -4820, -4500, 5225, 2873, 1804, -7820, -27, 4801, 1460, -4360, 1653, 768, -3773, 2630, 567, -668, 248, 544, -767},
+    {-533, 14, 702, -744, 277, 2801, -3029, -91, 1621, -1497, -3357, 8036, -884, -5587, -1764, 4268, 4268, -1764, -5587, -884, 8036, -3357, -1497, 1621, -91, -3029, 2801, 277, -744, 702, 14, -533},
+    {-767, 544, 248, -668, 567, 2630, -3773, 768, 1653, -4360, 1460, 4801, -27, -7820, 1804, 2873, 5225, -4500, -4820, 1303, 6751, -4364, -396, 1510, -1111, -1919, 2650, -9, -785, 1172, -606, -220},
+    {-886, 889, -20, -730, 1977, 342, -2255, 458, 1509, -4863, 3033, 4662, -2253, -7092, 2890, 3343, 4379, -6403, -3269, 2873, 5192, -4803, 488, 1512, -2392, -297, 2110, -246, -570, 1229, -918, -28},
+};
+static const int16_t IQ_IM[5][IQ_T] = {
+    {-1137, 1940, -1272, 358, 268, 2027, -5334, 3761, -311, -1599, 603, 6157, -6601, -3607, 4141, 4565, -543, -5466, -2163, 4174, 5542, -7407, 1204, 1052, 266, -3772, 6286, -3066, -861, 1819, -1744, 572},
+    {-1032, 1992, -1437, 340, 575, 1137, -4887, 4213, -768, -1881, 2305, 4578, -7512, -2620, 6069, 2944, -1468, -5584, -583, 4375, 5015, -9378, 3294, 2334, -4815, 3367, 601, -818, -534, 1710, -1929, 789},
+    {-982, 2084, -1658, 444, 751, 199, -4063, 4319, -1114, -2041, 3853, 2933, -8843, -161, 7456, -675, 675, -7456, 161, 8843, -2933, -3853, 2041, 1114, -4319, 4063, -199, -751, -444, 1658, -2084, 982},
+    {-789, 1929, -1710, 534, 818, -601, -3367, 4815, -2334, -3294, 9378, -5015, -4375, 583, 5584, 1468, -2944, -6069, 2620, 7512, -4578, -2305, 1881, 768, -4213, 4887, -1137, -575, -340, 1437, -1992, 1032},
+    {-572, 1744, -1819, 861, 3066, -6286, 3772, -266, -1052, -1204, 7407, -5542, -4174, 2163, 5466, 543, -4565, -4141, 3607, 6601, -6157, -603, 1599, 311, -3761, 5334, -2027, -268, -358, 1272, -1940, 1137},
 };
 
 bool afrec_start(uint32_t bw, uint8_t r)
@@ -366,6 +387,43 @@ static void __attribute__((noinline)) rs_in(int16_t *rg, uint32_t *w, int32_t x)
     }
 }
 
+// AFREC_8K_IQ: as rs_in(), a pair out
+static void __attribute__((noinline)) iq_in(int16_t *rg, uint32_t *w, int32_t x)
+{
+    uint32_t at = (rs_at + 1) & (RS_LINE - 1);
+    rs_at = at;
+    rs_line[at] = (int16_t)x;
+    rs_line[at + RS_LINE] = (int16_t)x;
+    if (--rs_next) {
+        return;
+    }
+    const int16_t *c = IQ_RE[rs_phase];
+    const int16_t *s = IQ_IM[rs_phase];
+    const int16_t *l = &rs_line[at + RS_LINE];
+    int32_t re = 1 << 14;
+    int32_t im = 1 << 14;
+    for (int j = 0; j < IQ_T; j += 2) {
+        int32_t a = l[-j];
+        int32_t b = l[-j - 1];
+        re += c[j] * a + c[j + 1] * b;
+        im += s[j] * a + s[j + 1] * b;
+    }
+    if ((*w - ring_r) <= (ring_n - 2)) { // both or none
+        rg[*w & (ring_n - 1)] = (int16_t)(re >> 15);
+        rg[(*w + 1) & (ring_n - 1)] = (int16_t)(im >> 15);
+        *w += 2;
+    } else {
+        afrec_stats[1]++;
+    }
+    if (rs_phase == 0) {
+        rs_phase = 4;
+        rs_next = 4;
+    } else {
+        rs_phase--;
+        rs_next = 5;
+    }
+}
+
 // the modem's half at src, samples from .. to into the ring
 static void RAM_CODE take(const volatile uint8_t *src, int from, int to)
 {
@@ -387,6 +445,15 @@ static void RAM_CODE take(const volatile uint8_t *src, int from, int to)
         for (int i = from; i < to; i++) {
             rs_in(rg, &w, (int16_t)((src[2 * i] << 8) | src[2 * i + 1]));
         }
+    } else if (rate == AFREC_8K_IQ) {
+        int32_t most = afrec_peak;
+        for (int i = from; i < to; i++) {
+            int32_t x = (int16_t)((src[2 * i] << 8) | src[2 * i + 1]);
+            int32_t size = (x < 0) ? -x : x;
+            most = (size > most) ? size : most;
+            iq_in(rg, &w, x);
+        }
+        afrec_peak = (uint16_t)most;
     } else {
         for (int i = from; i < to; i++) {
             put(rg, &w, (int16_t)((src[2 * i] << 8) | src[2 * i + 1]));

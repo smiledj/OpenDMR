@@ -194,6 +194,13 @@ static void wide_baseband(bool on)
     fd68xx_wide_baseband(on, AF_WIDE);
 }
 
+// FM's gain (0x13 = 0x037E) reads a signal as 0x03FB does, 15 dB under the highest (two radios, a carrier at 5 levels,
+// HackRF 2026-12-27). Counted from the highest, AM's S meter read 2 - 3 S units over FM's (#795)
+static int8_t am_gain_step(void)
+{
+    return fd68xx_am_gain_step(15);
+}
+
 trx_driver_t trx_fd6818 = {
     .name = "FD6818",
     .id = 0x4819,
@@ -211,7 +218,8 @@ trx_driver_t trx_fd6818 = {
     .set_demod = set_demod,
     .set_bandwidth = fd68xx_set_bandwidth,
     .am_gain_reset = fd68xx_am_gain_reset,
-    .am_gain_step = fd68xx_am_gain_step,
+    .am_gain_step = am_gain_step,
+    .am_wide = fd68xx_am_wide,
 
     .idle = fd68xx_idle,
     .set_band = set_band,
@@ -235,6 +243,7 @@ trx_driver_t trx_fd6818 = {
     .tx_tail_end = fd68xx_tx_tail_end,
     .tx_fsk = fd68xx_tx_fsk,
     .tx_baseband = fd68xx_tx_baseband,
+    .tx_tones = fd68xx_tx_tones,
     .ssb_baseband = fd68xx_ssb_baseband,
     .wide_baseband = wide_baseband,
     .rf_gain = fd68xx_rf_gain,

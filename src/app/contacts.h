@@ -32,6 +32,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "list_screen.h"
+#include "call_alert.h"
+#include "call_alert.h"
 
 // The contacts menu and its screens (menuContactList.c, menuContactDetails.c, the contacts menu of menuSystem.c)
 extern const ui_list_t contacts_menu;            // main menu "Contacts" (UI_ITEM_LIST)
@@ -45,5 +47,13 @@ void contacts_open_quick_list(bool dtmf);
 // Transmit to this talk group or private call from now on (the override of the channel's contact), on this timeslot
 // (1, 2; 0: the channel's). For the contact lists, the last heard list, the TG / PC entry
 void contacts_set_tx(uint32_t id, bool private_call, int timeslot);
+
+// A call alert or a radio check to that radio (call_alert_ask()), refused: a notice
+void contacts_ask(dmr_csbk_kind_t kind, uint32_t id);
+void contacts_init(void); // the call alert's notice: the left key calls back
+
+// A call alert or a radio check to that radio (call_alert_ask()), refused: a notice
+void contacts_ask(dmr_csbk_kind_t kind, uint32_t id);
+void contacts_init(void); // the call alert's notice: the left key calls back
 
 #endif

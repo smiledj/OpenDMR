@@ -55,6 +55,11 @@ static struct {
     keymap_action_t lost;
 } state;
 
+bool key_settings_capturing(void)
+{
+    return (ui_top_screen() == &key_settings_screen) && state.capturing;
+}
+
 // Switched off on this page with a change made (#194): saved, as leaving the page does
 static void power_off_save(void)
 {
@@ -93,9 +98,12 @@ static void take(int32_t selected, bool long_press)
     bool movement = (state.key == UI_KEY_UP) || (state.key == UI_KEY_DOWN) || (ui_key_digit(state.key) >= 0);
     // a side key alone acts only when released: never held (#318)
     bool held_alone = (selected == KEYMAP_MONITOR_HOLD) && is_side(state.key);
+    // the backlight's keys work on every screen: a key alone would be lost to all of them (the lists, the text entry)
+    bool lost_to_all = (selected == KEYMAP_BACKLIGHT) && !is_side(state.key) && (state.modifiers == 0);
 
     state.capturing = false;
-    if ((state.key == UI_KEY_GREEN) || (state.key == UI_KEY_PTT) || (movement && (state.modifiers == 0)) || held_alone) {
+    if ((state.key == UI_KEY_GREEN) || (state.key == UI_KEY_PTT) || (movement && (state.modifiers == 0)) || held_alone ||
+        lost_to_all) {
         ui_key_beep(SOUND_ERROR);
         return;
     }
@@ -220,7 +228,7 @@ static void draw(void)
             }
             data.dimmed = (keymap_binding(action).key >= UI_KEY_COUNT);
         }
-        list_view_draw_row_shown(row, &data);
+        list_view_draw_row(row, &data);
     }
 
     if (state.lost != KEYMAP_NONE) {

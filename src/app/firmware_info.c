@@ -66,7 +66,7 @@ static void draw(void)
     const font_t *font = &font_roboto17;
     char rf[24];
     uint16_t rf_id, rf_3d;
-    int32_t y = LIST_VIEW_TOP + (5 * LIST_VIEW_ROW_HEIGHT) + 12;
+    int32_t y = LIST_VIEW_TOP + (5 * list_view_row_height_shown()) + 8;
     list_view_row_t row = {.icon = ICONS_COUNT};
 
     bars_draw_title(text(TEXT_FIRMWARE_INFO), NULL);

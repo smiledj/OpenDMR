@@ -85,6 +85,64 @@ static keymap_binding_t alone(uint8_t key)
     return (keymap_binding_t){.key = key};
 }
 
+static keymap_action_t press_chord(uint8_t key, uint8_t modifiers, uint8_t screen)
+{
+    ui_event_t ev = {.type = UI_EVENT_KEY_PRESS, .key = key, .modifiers = modifiers};
+
+    (void)keymap_action(&ev, screen);
+    return keymap_action(&ev, screen);
+}
+
+// A keymap block of an older version: all actions without keys, then what the test sets
+static void saved_version(uint32_t version, keymap_action_t action, uint8_t key, uint8_t modifiers)
+{
+    struct {
+        uint32_t version;
+        keymap_binding_t bindings[32];
+    } saved;
+
+    memset(&saved, 0, sizeof(saved));
+    saved.version = version;
+    for (int i = 0; i < 32; i++) {
+        saved.bindings[i] = (keymap_binding_t){.key = UI_KEY_COUNT};
+    }
+    if (action != KEYMAP_NONE) {
+        saved.bindings[action] = (keymap_binding_t){.key = key, .modifiers = modifiers};
+    }
+    flashsim_reset();
+    assert(flash_init());
+    header();
+    assert(custom_data_write(CUSTOM_DATA_TYPE_KEYMAP, (const uint8_t *)&saved, sizeof(saved)));
+    restart();
+}
+
+static void backlight_default_and_v11(void)
+{
+    flashsim_reset();
+    assert(flash_init());
+    restart();
+    CHECK(keymap_binding(KEYMAP_BACKLIGHT).key == UI_KEY_RIGHT, "nothing saved: Backlight isn't on SK1 + Right");
+    CHECK(keymap_binding(KEYMAP_BACKLIGHT).modifiers == UI_MODIFIER_SK1,
+          "nothing saved: Backlight isn't on SK1 + Right");
+    CHECK((press_chord(UI_KEY_RIGHT, UI_MODIFIER_SK1, KEYMAP_SCREEN_CHANNEL) == KEYMAP_BACKLIGHT) &&
+              (press_chord(UI_KEY_RIGHT, UI_MODIFIER_SK1, KEYMAP_SCREEN_VFO) == KEYMAP_BACKLIGHT) &&
+              (press_chord(UI_KEY_RIGHT, UI_MODIFIER_SK1, KEYMAP_SCREEN_LOCKED) == KEYMAP_BACKLIGHT),
+          "SK1 + Right isn't Backlight on every screen");
+    CHECK(keymap_action_owns(KEYMAP_BACKLIGHT, &(ui_event_t){.type = UI_EVENT_KEY_RELEASE, .key = UI_KEY_RIGHT}),
+          "SK1 + Right release doesn't belong to Backlight");
+
+    saved_version(11, KEYMAP_NONE, 0, 0);
+    CHECK((keymap_binding(KEYMAP_BACKLIGHT).key == UI_KEY_RIGHT) &&
+              (keymap_binding(KEYMAP_BACKLIGHT).modifiers == UI_MODIFIER_SK1),
+          "v11: Backlight doesn't get SK1 + Right");
+
+    saved_version(11, KEYMAP_SCAN, UI_KEY_RIGHT, UI_MODIFIER_SK1);
+    CHECK(keymap_binding(KEYMAP_BACKLIGHT).key == UI_KEY_COUNT, "v11 with SK1 + Right taken: Backlight took it");
+    CHECK((keymap_binding(KEYMAP_SCAN).key == UI_KEY_RIGHT) &&
+              (keymap_binding(KEYMAP_SCAN).modifiers == UI_MODIFIER_SK1),
+          "v11 with SK1 + Right taken: Scan up lost its keys");
+}
+
 /* ---- the areas ---- */
 
 static uint32_t kept_end; // the blocks before this must read the same after a save
@@ -413,12 +471,13 @@ int main(void)
         CHECK(custom_data_find(OTHER_TYPE, NULL) == 0, "a satellite block of length 0: another block found after it");
     }
 
-    // Nothing saved: the defaults (SK1 FM radio, SK1 + Up Scan up)
+    // Nothing saved: the defaults (SK1 FM radio, SK1 + Up Scan up, SK1 + Right Backlight)
     flashsim_reset();
     assert(flash_init());
     restart();
     CHECK(press(UI_KEY_SK1) == KEYMAP_FM_RADIO, "nothing saved: SK1 isn't FM radio");
     CHECK(keymap_binding(KEYMAP_SCAN).key == UI_KEY_UP, "nothing saved: Scan up isn't on SK1 + Up");
+    backlight_default_and_v11();
 
     // The repair costs a sector write each, the break's own shared with the new block: 0x9000 - 0xF000
     fresh(&(start_t){"erases", blocks_then_zeros, false});

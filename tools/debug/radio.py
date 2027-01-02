@@ -10,7 +10,7 @@ command, its text reply, so a test drives the radio and reads its state by words
     r.key('star')                  # a press and release; r.key('star', long=True); r.key('up', mod='sk1')
     r.ptt(True); ...; r.ptt(False)
     r.home()                       # back to the channel or VFO screen
-    r.main_menu('Scan lockouts')   # the main menu, then that row (by its name as shown), opened
+    r.main_menu('Tools', 'Scan lockouts')   # the main menu, then those rows (by their names as shown), opened
     r.edit('Lockout')              # the editing screen (menu key held), on that tile
     r.tune(144.1)                  # VFO: the receive frequency typed in, checked
     r.wait(lambda s: s['scan'] == 'on', 3)
@@ -169,7 +169,7 @@ class Radio:
         for _ in range(int(s.get('count', '0') or 0) + 1):
             if s.get('row') == name:
                 return s
-            self.key('down', settle=0.05)
+            self.key('right' if s.get('icons') == '1' else 'down', settle=0.05)  # icons: down stays in the column
             s = self.state('ui')
         raise RuntimeError('no row %r in %s' % (name, s.get('title')))
 

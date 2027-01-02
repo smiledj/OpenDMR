@@ -47,12 +47,14 @@ typedef enum {
     IDENT_DSTAR,
     IDENT_M17,
     IDENT_ANALOG, // FM: the VFO scan's (scan_ident.c), never a result of ident_radio_result()
+    IDENT_TETRA,  // the TETRA receiver's (ident_screen.c ident_tetra_result()), neither
 } ident_mode_t;
 
 typedef struct {
     uint8_t mode;     // ident_mode_t
     int16_t value;    // DMR colour code, P25 NAC, NXDN RAN, YSF DG-ID, M17 CAN; IDENT_ANALOG: the tone heard
-                      // (heard_tone.h, as uint16_t); -1: not known (none)
+                      // (heard_tone.h, as uint16_t); TETRA: the MCC; -1: not known (none; TETRA: direct mode)
+    uint16_t mnc;     // TETRA
     uint8_t timeslot; // DMR: 1 or 2 of the burst that gave the colour code; 0: not known
     bool encrypted;   // DMR: the EMB's PI; P25: an ALGID that isn't clear
     uint32_t seq;     // counts the changes (the screen redraws on a new one)

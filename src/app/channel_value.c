@@ -238,7 +238,8 @@ static void draw(void)
             .number = list_row_number(next),
         };
 
-        list_view_draw_row_at(BOX_Y + BOX_H + 2 + (k * LIST_VIEW_ROW_HEIGHT), &row, k < (NEXT_ROWS - 1));
+        list_view_draw_row_at(BOX_Y + BOX_H + 2 + (k * LIST_VIEW_ROW_HEIGHT), LIST_VIEW_ROW_HEIGHT, &row,
+                              k < (NEXT_ROWS - 1));
     }
 
     bars_hint_t knob = {BARS_KEY_KNOB, text(TEXT_UI_CHANGE)};

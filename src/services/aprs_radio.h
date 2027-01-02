@@ -37,6 +37,7 @@
 #include <stdint.h>
 
 #include "aprs_demod.h"
+#include "same_demod.h"
 
 #define APRS_RADIO_TAP 20000 // 2.5 s at 8 kHz
 #define APRS_RADIO_HEARD 4   // the last frames decoded
@@ -63,8 +64,9 @@ extern volatile aprs_radio_stats_t aprs_radio_stats;
 
 // The radio task (radio_rx.c aprs_rx_update()); false: the recording is busy. speaker: the FM played from here
 // (aprs_radio_denoise: the whine out; or the bass and treble set, #580). frames: the APRS frames looked for (not on an
-// FM channel running only for the bass and treble or DTMF)
-bool aprs_radio_start(bool speaker, bool frames);
+// FM channel running only for the bass and treble or DTMF). alarm: the tone looked for (tones.h TONES_ALARM_1050, with
+// it the SAME messages of weather radio, or _1750), 0: none
+bool aprs_radio_start(bool speaker, bool frames, uint16_t alarm);
 void aprs_radio_decode(bool frames); // the same while running
 void aprs_radio_stop(void);
 // The speaker's FM played from here or not (the broadcast receiver has the speaker); off: returns with the audio path
@@ -72,6 +74,14 @@ void aprs_radio_stop(void);
 void aprs_radio_play(bool on);
 bool aprs_radio_playing(void); // the speaker's FM from here: the modem's own FM audio left off
 bool aprs_radio_dtmf(char *symbol); // the next DTMF symbol found (the option DTMF receive; the radio task), false: none
+uint32_t aprs_radio_alarm_ms(void); // how long the alarm tone has been there; 0: not there
+typedef struct {
+    uint32_t headers; // since the power on: SAME headers (three copies of one: one)
+    uint32_t ends;    // ... and ends of a message, each copy
+} aprs_radio_same_stats_t;
+extern volatile aprs_radio_same_stats_t aprs_radio_same_stats;
+// The next SAME header heard, once, and its signal (any task); false: none
+bool aprs_radio_same(same_message_t *m, int *dbm);
 bool aprs_radio_denoise_wanted(void);  // the option (Sound options' APRS denoise)
 bool aprs_radio_denoise_changed(void); // running with the option, bass and treble as they were: restart
 

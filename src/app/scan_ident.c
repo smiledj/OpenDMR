@@ -48,6 +48,7 @@
 #define WEAK_DB     10
 #define DIGITAL_MS  4000 // at most: a group of demodulators keeps its turn while one of them is locked (ident_radio.c)
 #define GROUPS      2
+#define TETRA_MS    1300 // its synchronization burst comes once a second (a cell, a direct mode call), then decoded
 #define ANALOG_MS   400  // FM: its squelch open by then
 #define STEADY_MS   100  // from then on its signal must stay: DMR without a repeater comes and goes
 #define STEADY_DB   12
@@ -62,6 +63,7 @@ typedef struct {
     uint32_t frequency; // 0: none
     uint32_t at_ms;
     int16_t value;
+    uint16_t mnc; // TETRA
     int8_t dbm;
     uint8_t mode : 4; // ident_mode_t
     uint8_t timeslot : 2;
@@ -70,11 +72,14 @@ typedef struct {
 
 static result_t results[RESULTS]; // the last first
 
+// What is looked for now: the digital modes together, TETRA (its own recording), FM
+typedef enum { LOOK_DIGITAL, LOOK_TETRA, LOOK_ANALOG } look_t;
+
 static struct {
     uint32_t frequency;
     uint32_t since;
     int16_t dbm;
-    bool analog; // no digital mode: FM checked now
+    look_t look;
     uint32_t turns; // of the demodulator groups before it (ident_radio_stats.switches)
     ident_result_t found;
 } now;
@@ -85,7 +90,7 @@ static const struct {
 } kinds[] = {
     {SCAN_IDENTIFY_DMR, "DMR"},       {SCAN_IDENTIFY_P25, "P25"}, {SCAN_IDENTIFY_NXDN, "NXDN"},
     {SCAN_IDENTIFY_YSF, "C4FM"},      {SCAN_IDENTIFY_DSTAR, "D-STAR"}, {SCAN_IDENTIFY_M17, "M17"},
-    {SCAN_IDENTIFY_ANALOG, NULL},
+    {SCAN_IDENTIFY_TETRA, "TETRA"},   {SCAN_IDENTIFY_ANALOG, NULL},
 };
 #define KINDS ((int)(sizeof(kinds) / sizeof(kinds[0])))
 
@@ -101,6 +106,7 @@ static bool wanted(int mode)
         [IDENT_DSTAR] = SCAN_IDENTIFY_DSTAR,
         [IDENT_M17] = SCAN_IDENTIFY_M17,
         [IDENT_ANALOG] = SCAN_IDENTIFY_ANALOG,
+        [IDENT_TETRA] = SCAN_IDENTIFY_TETRA,
     };
 
     return (scan_identify() & bits[mode]) != 0;
@@ -121,6 +127,7 @@ static void unpack(const result_t *r, ident_result_t *out)
     memset(out, 0, sizeof(*out));
     out->mode = r->mode;
     out->value = r->value;
+    out->mnc = r->mnc;
     out->timeslot = r->timeslot;
     out->encrypted = r->encrypted;
 }
@@ -165,7 +172,8 @@ scan_ident_t scan_ident_known(uint32_t frequency, int dbm)
 // What is at the frequency identified now, to the top of the results
 static void keep(const ident_result_t *f)
 {
-    result_t r = {.frequency = now.frequency, .at_ms = systime_get_ms(), .value = f->value, .dbm = (int8_t)now.dbm};
+    result_t r = {.frequency = now.frequency, .at_ms = systime_get_ms(), .value = f->value, .mnc = f->mnc,
+                  .dbm = (int8_t)now.dbm};
     int at = RESULTS - 1;
 
     r.mode = f->mode & 0x0F;
@@ -195,11 +203,29 @@ static void keep(const ident_result_t *f)
     results[0] = r;
 }
 
+#define DIGITAL_KINDS (SCAN_IDENTIFY_DMR | SCAN_IDENTIFY_P25 | SCAN_IDENTIFY_NXDN | SCAN_IDENTIFY_YSF | \
+                       SCAN_IDENTIFY_DSTAR | SCAN_IDENTIFY_M17)
+
+// The next thing to look for after look that is checked (the digital modes are looked for first unless TETRA alone
+// is: a digital signal is no FM); false: none left
+static bool look_next(look_t look)
+{
+    if ((look < LOOK_TETRA) && (scan_identify() & SCAN_IDENTIFY_TETRA)) {
+        now.look = LOOK_TETRA;
+    } else if ((look < LOOK_ANALOG) && (scan_identify() & SCAN_IDENTIFY_ANALOG)) {
+        now.look = LOOK_ANALOG;
+    } else {
+        return false;
+    }
+    now.since = systime_get_ms();
+    return true;
+}
+
 void scan_ident_start(uint32_t frequency, int dbm)
 {
     now.frequency = frequency;
     now.dbm = kept_dbm(dbm);
-    now.analog = false;
+    now.look = (scan_identify() & (DIGITAL_KINDS | SCAN_IDENTIFY_ANALOG)) ? LOOK_DIGITAL : LOOK_TETRA;
     now.turns = ident_radio_stats.switches;
     now.since = systime_get_ms();
     memset(&now.found, 0, sizeof(now.found));
@@ -235,7 +261,7 @@ scan_ident_t scan_ident_poll(void)
     int peak;
     int scale = (radio_band_of(now.frequency) == 2) ? 167 : 177; // radio.h radio_signal()
 
-    if (now.analog) {
+    if (now.look == LOOK_ANALOG) {
         if ((waited >= STEADY_MS) && ((radio_signal_raw() - scale + STEADY_DB) < now.dbm)) {
             return done(IDENT_NONE);
         }
@@ -254,7 +280,11 @@ scan_ident_t scan_ident_poll(void)
     if (waited < SKIP_MS) {
         return SCAN_IDENT_BUSY;
     }
-    ident_radio_result(&r);
+    if (now.look == LOOK_TETRA) {
+        (void)ident_tetra_result(&r);
+    } else {
+        ident_radio_result(&r);
+    }
     if (r.mode != IDENT_NONE) {
         now.found = r;
         return done(r.mode);
@@ -263,17 +293,15 @@ scan_ident_t scan_ident_poll(void)
     if ((waited >= WEAK_MS) && (samples > 0) && ((peak + WEAK_DB) < now.dbm)) {
         return SCAN_IDENT_NO; // not kept: it may be back in the next pass
     }
+    if (now.look == LOOK_TETRA) {
+        return ((waited < TETRA_MS) || look_next(LOOK_TETRA)) ? SCAN_IDENT_BUSY : done(IDENT_NONE);
+    }
     bool second = (scan_identify() & (SCAN_IDENTIFY_NXDN | SCAN_IDENTIFY_M17 | SCAN_IDENTIFY_ANALOG)) != 0;
 
     if ((waited < DIGITAL_MS) && ((ident_radio_stats.switches - now.turns) < (second ? GROUPS : 1U))) {
         return SCAN_IDENT_BUSY; // not all of them had their turn
     }
-    if (scan_identify() & SCAN_IDENTIFY_ANALOG) {
-        now.analog = true;
-        now.since = systime_get_ms();
-        return SCAN_IDENT_BUSY;
-    }
-    return done(IDENT_NONE);
+    return look_next(LOOK_DIGITAL) ? SCAN_IDENT_BUSY : done(IDENT_NONE);
 }
 
 void scan_ident_channel(codeplug_channel_t *c)
@@ -282,7 +310,9 @@ void scan_ident_channel(codeplug_channel_t *c)
     c->flag4 = (uint8_t)((c->flag4 | RX_ONLY) & ~BANDWIDTH_25K);
     c->rx_tone = CODEPLUG_CSS_NONE;
     c->tx_tone = CODEPLUG_CSS_NONE;
-    if (now.analog) {
+    if (now.look == LOOK_TETRA) {
+        c->mode = CODEPLUG_MODE_TETRA;
+    } else if (now.look == LOOK_ANALOG) {
         c->mode = CODEPLUG_MODE_FM;
         c->not_in_codeplug_flag |= CODEPLUG_SILENT;
     } else {
@@ -340,6 +370,13 @@ bool scan_ident_row(int index, uint32_t *frequency, char *what, size_t size, int
         case IDENT_M17:
             if (r->value >= 0) {
                 snprintf(value, sizeof(value), " CAN%d", r->value);
+            }
+            break;
+        case IDENT_TETRA:
+            if (r->value >= 0) {
+                snprintf(value, sizeof(value), " %d-%u", r->value, r->mnc);
+            } else {
+                snprintf(value, sizeof(value), " DMO");
             }
             break;
         default:

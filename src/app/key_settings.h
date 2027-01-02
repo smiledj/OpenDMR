@@ -35,5 +35,7 @@ extern const ui_screen_t key_settings_screen; // arg: non NULL when opened (key_
 // The page on top, as the lists describe themselves (ui_list_describe(): title, sel, count, row, value lines) for the
 // command line (app/cli.c); false: not on top
 bool key_settings_describe(char *out, size_t size);
+// A row waits for its new keys (main.c's hook leaves them to this screen)
+bool key_settings_capturing(void);
 
 #endif

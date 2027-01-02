@@ -47,7 +47,7 @@
 #include "trx.h"
 
 typedef enum {
-    TRX_BANDWIDTH_25,   // FM wide
+    TRX_BANDWIDTH_25,   // FM wide, AM wide
     TRX_BANDWIDTH_12_5, // FM narrow, AM
     TRX_BANDWIDTH_6_25, // SSB
     TRX_BANDWIDTH_DIGITAL,        // DMR, P25, M17, YSF
@@ -73,7 +73,8 @@ typedef struct {
     void (*set_demod)(trx_demod_t demod);
     void (*set_bandwidth)(trx_bandwidth_t bandwidth);
     void (*am_gain_reset)(void);
-    uint8_t (*am_gain_step)(void);
+    int8_t (*am_gain_step)(void);
+    void (*am_wide)(void);
 
     /* Frequency, receive, transmit */
     void (*idle)(void); // neither receive nor transmit, the audio muted
@@ -100,10 +101,11 @@ typedef struct {
     void (*tx_tone)(uint16_t hz1, uint16_t hz2, uint8_t gain);
     void (*tx_tone_end)(void);
     void (*tx_tone_hz)(uint16_t hz);
-    void (*tx_tail)(bool dcs, bool phase_shift);
+    void (*tx_tail)(bool dcs, int shift);
     void (*tx_tail_end)(void);
     void (*tx_fsk)(const uint8_t *data, uint32_t length, bool wide);
     void (*tx_baseband)(bool on);
+    void (*tx_tones)(bool on);
     void (*ssb_baseband)(void);
     void (*wide_baseband)(bool on);
     void (*rf_gain)(uint16_t gains);

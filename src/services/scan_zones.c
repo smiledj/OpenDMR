@@ -32,7 +32,7 @@
  * settings' sector, after the frequency calibration (freq_cal.c, 0x6150). A codeplug written by the CPS may move the
  * zones: the choice is by their place, so it is checked again after one (the manual). The priority channel (#548) in
  * its spare bytes: a channel number, 0xFFFF (the blank of a block before it) none. In the last one what the VFO scan
- * identifies (#573), in the last zone's bit (the codeplug has 68) the scan's picture (#747).
+ * identifies (#573), in the last zones' bits (the codeplug has 68) the scan's picture (#747) and TETRA (#754).
  */
 
 #include <string.h>
@@ -45,12 +45,13 @@
 #define ZONES   68         // the codeplug's
 #define BYTES   9          // for them
 #define PLAIN   0x80       // in the last byte: the VFO scan without its spectrum
+#define TETRA   0x40       // ... and SCAN_IDENTIFY_TETRA (identify has no bit left)
 
 typedef struct {
     uint32_t magic;
     uint8_t bits[BYTES];
     uint8_t priority[2]; // the priority channel, little endian; 0xFFFF / out of range: none
-    uint8_t identify;    // SCAN_IDENTIFY_x; the top bit set (0xFF, a block before it): none
+    uint8_t identify;    // SCAN_IDENTIFY_x but TETRA; the top bit set (0xFF, a block before it): none
 } block_t;
 _Static_assert(sizeof(block_t) == 16, "the block's size is its place in the window");
 
@@ -111,14 +112,15 @@ void scan_priority_set(int number)
 
 uint8_t scan_identify(void)
 {
-    return (block.identify & 0x80) ? 0 : block.identify;
+    return (uint8_t)(((block.identify & 0x80) ? 0 : block.identify) |
+                     ((block.bits[BYTES - 1] & TETRA) ? SCAN_IDENTIFY_TETRA : 0));
 }
 
 void scan_identify_set(uint8_t kinds)
 {
-    kinds &= 0x7F;
     if (kinds != scan_identify()) {
-        block.identify = kinds;
+        block.identify = (uint8_t)(kinds & ~SCAN_IDENTIFY_TETRA);
+        block.bits[BYTES - 1] = (uint8_t)((block.bits[BYTES - 1] & ~TETRA) | ((kinds & SCAN_IDENTIFY_TETRA) ? TETRA : 0));
         (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
     }
 }

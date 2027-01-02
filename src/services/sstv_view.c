@@ -54,11 +54,11 @@ static bool read_part(uint32_t record, const sstv_mode_info *m, int s, uint32_t 
     return flash_read(at + a, to, b - a + 1u);
 }
 
-bool sstv_view_line(int slot, const sstv_mode_info *m, int frames, int line, uint32_t x0_q8, uint32_t step_q8,
+bool sstv_view_line(uint32_t base, const sstv_mode_info *m, int frames, int line, uint32_t x0_q8, uint32_t step_q8,
                     int count, uint8_t *rgb)
 {
     int frame = line / m->lines_frame;
-    uint32_t data = sstv_store_slot(slot) + SSTV_SLOT_DATA;
+    uint32_t data = base + SSTV_SLOT_DATA;
     int pair = frame ^ 1;
     bool has_pair = (m->colour == SSTV_COLOUR_ROBOT36) && (pair < frames);
     // output pixels a chunk: their columns within SPAN

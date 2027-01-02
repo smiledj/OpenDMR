@@ -30,10 +30,9 @@
 /*
  * OpenDMR, DMR: the codec calls of the HR_C7000 engine (the main firmware's dmr_codec/codec.c and
  * codec_interface.c), on our own AMBE+2 vocoder (dmr/vocoder.c, vocoder/c/ambe). The stock codec is not supported.
- * A 9 byte AMBE frame is 160 samples, two 80 sample wave buffers of dmr_sound.c.
+ * Only the start of a call is left here: the voice is coded in the software receiver's task (services/dmr_soft.c).
  */
 
-#include <string.h>
 #include "dmr_compat.h"
 #include "codec.h"
 #include "vocoder.h"
@@ -51,38 +50,4 @@ void codecInit(bool fromVoicePrompts)
 	}
 	vocoderReset();
 	soundInit();
-}
-
-void codecDecode(uint8_t *indata_ptr, int numbBlocks)
-{
-	static int16_t pcm[160];
-
-	if (!vocoder_sync()) {
-		return;
-	}
-	for (int idx = 0; idx < numbBlocks; idx++)
-	{
-		vocoderDecodeFrame(indata_ptr + 9 * idx, pcm);
-		for (int half = 0; half < 2; half++)
-		{
-			soundSetupBuffer();
-			memcpy(currentWaveBuffer, &pcm[80 * half], 160);
-			soundStoreBuffer();
-		}
-	}
-}
-
-void codecEncodeBlock(uint8_t *outdata_ptr)
-{
-	static int16_t pcm[160];
-
-	if (!vocoder_sync()) {
-		return;
-	}
-	for (int half = 0; half < 2; half++)
-	{
-		soundRetrieveBuffer();
-		memcpy(&pcm[80 * half], currentWaveBuffer, 160);
-	}
-	vocoderEncodeFrame(pcm, outdata_ptr);
 }

@@ -47,6 +47,7 @@ typedef struct {
     uint16_t call_id;
     uint32_t called;      // the called address (a group's GSSI, or an individual's ISSI): the MAC address
     uint32_t talker;      // the transmitting party's SSI (0: not known)
+    uint32_t calling;     // an individual call's calling party (its SSI; 0: a group call, or not known)
     uint8_t tn_mask;      // its traffic channel's timeslots (bit tn, 0 .. 3)
     uint16_t carrier;     // its carrier (TETRA_CARRIER_SAME: the one received)
     uint32_t last_heard;  // when its speech or signalling was last seen (the caller's clock: bursts)
@@ -60,6 +61,17 @@ typedef struct {
     uint32_t releases;
 } tetra_mac_stats;
 
+// A call set up without a channel yet (an individual call rings): nothing of it to hear, so not the call followed
+#define TETRA_WAITING 4
+typedef struct {
+    bool used;
+    bool encrypted;       // its basic service: end-to-end encrypted
+    bool individual;      // ... point-to-point, else a group's
+    uint16_t call_id;
+    uint32_t called, calling;
+    uint32_t at;          // its last D-SETUP
+} tetra_waiting_t;
+
 typedef struct {
     uint8_t n;     // speech slots in a row
     uint32_t at;   // the last's time
@@ -68,6 +80,7 @@ typedef struct {
 
 typedef struct {
     tetra_call_t call;
+    tetra_waiting_t waiting[TETRA_WAITING];
     uint16_t main_carrier;   // the cell's (SYSINFO; 0: not known)
     bool aie;                // the cell offers air interface encryption (SYSINFO): each call encrypted or not
     bool aie_known;
@@ -77,6 +90,8 @@ typedef struct {
     bool frag_on, frag_encrypted;
     uint32_t frag_addr;
     tetra_late_t late[4];    // late entry: speech outside a call, on each timeslot
+    // whether a call to called from talker would be played (the radio's filter); NULL: all. Set after tetra_mac_init()
+    bool (*wanted)(uint32_t called, uint32_t talker);
     bool dmo;                // direct mode followed (tetra_mac_dm_sync())
     uint32_t dm_mni;         // ... the talker's network (MCC 10 bits, MNC 14)
     uint32_t dm_dcc;         // ... and the traffic's colour code (EN 300 396-3 8.2.4); 0: none known

@@ -500,7 +500,7 @@ static void transmit(void)
         if (ending) {
             memset(mic, 0, sizeof(mic)); // silence to the end of the frame of 5
             frame = true;
-        } else if (sound_mic_take(&mic[80 * halves])) {
+        } else if (sound_voice_take(&mic[80 * halves])) {
             if (++halves == 2) {
                 halves = 0;
                 frame = true;

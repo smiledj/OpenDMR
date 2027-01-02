@@ -57,6 +57,8 @@
 #include "extra_options.h"
 #include "tone_control.h"
 #include "dtmf_demod.h"
+#include "radio.h"
+#include "tones.h"
 
 #define OVERLAY_BSS __attribute__((section(".aprs_bss"))) // the overlay RAM (ckcpu.ld .aprs_rx), not zeroed
 
@@ -70,6 +72,17 @@ volatile uint32_t aprs_radio_heard_n;
 
 static aprs_demod demod OVERLAY_BSS;
 static dtmf_demod_t dtmf OVERLAY_BSS;
+// The alarm tone and the SAME messages (#800)
+#define SAME_QUEUE 2
+static same_demod_t same OVERLAY_BSS;
+static tone_detect_t alarm_tone OVERLAY_BSS;
+static struct {
+    same_message_t message;
+    int dbm;
+} same_queue[SAME_QUEUE] OVERLAY_BSS;
+static volatile uint8_t same_put, same_got;
+static uint16_t alarm_wanted; // TONES_ALARM_x, 0: none
+volatile aprs_radio_same_stats_t aprs_radio_same_stats;
 // The DTMF symbols found, until the radio task takes them (aprs_radio_dtmf()); when full the new ones are lost
 #define DTMF_QUEUE 8
 static volatile char dtmf_queue[DTMF_QUEUE];
@@ -424,8 +437,26 @@ bool aprs_radio_dtmf(char *symbol)
     return true;
 }
 
+static void same_heard(const same_message_t *m)
+{
+    aprs_radio_same_stats.headers++;
+    if ((uint8_t)(same_put - same_got) < SAME_QUEUE) {
+        same_queue[same_put % SAME_QUEUE].message = *m;
+        same_queue[same_put % SAME_QUEUE].dbm = radio_signal_dbm();
+        same_put++;
+    }
+}
+
+static void same_ended(void)
+{
+    aprs_radio_same_stats.ends++;
+}
+
 static void rx_init(void)
 {
+    same_demod_init(&same, same_heard, same_ended);
+    tone_detect_init(&alarm_tone, (alarm_wanted == TONES_ALARM_1750) ? 1750 : 1050);
+    same_got = same_put;
     dtmf_demod_init(&dtmf, dtmf_found);
     aprs_demod_init(&demod, heard, NULL);
     aprs_radio_heard_n = 0;
@@ -441,6 +472,12 @@ static void samples(int16_t *x, int n)
     }
     if (extra_options_dtmf_rx()) {
         dtmf_demod_samples(&dtmf, x, n);
+    }
+    if (alarm_wanted != 0) {
+        tone_detect_samples(&alarm_tone, x, n);
+    }
+    if (alarm_wanted == TONES_ALARM_1050) {
+        same_demod_samples(&same, x, n);
     }
     sstv_rx_samples(x, n);
     if (aprs_radio_tap_arm == 1) { // armed: from these samples on
@@ -491,8 +528,9 @@ static bool play_wanted(void)
     return aprs_radio_denoise_wanted() || tone_control_on();
 }
 
-bool aprs_radio_start(bool speaker, bool frames)
+bool aprs_radio_start(bool speaker, bool frames, uint16_t alarm)
 {
+    alarm_wanted = alarm;
     aprs_radio_tap_arm = 0;
     decode = frames;
     nr_on = aprs_radio_denoise_wanted();
@@ -521,6 +559,27 @@ void aprs_radio_play(bool on)
     for (int ms = 0; (ms < PLAY_OFF_MS) && !voice_play_idle(); ms++) {
         vTaskDelay(pdMS_TO_TICKS(1));
     }
+}
+
+uint32_t aprs_radio_alarm_ms(void)
+{
+    return (afrx_running(&ops) && (alarm_wanted != 0)) ? tone_detect_ms(&alarm_tone) : 0;
+}
+
+bool aprs_radio_same(same_message_t *m, int *dbm)
+{
+    bool ok = false;
+
+    // the copy with the radio task held off: it may stop the receiver, whose RAM is then another's
+    vTaskSuspendAll();
+    if (afrx_running(&ops) && (same_got != same_put)) {
+        *m = same_queue[same_got % SAME_QUEUE].message;
+        *dbm = same_queue[same_got % SAME_QUEUE].dbm;
+        same_got++;
+        ok = true;
+    }
+    (void)xTaskResumeAll();
+    return ok;
 }
 
 bool aprs_radio_denoise_wanted(void)

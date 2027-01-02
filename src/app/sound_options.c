@@ -42,7 +42,6 @@
 #include "extra_options.h"
 #include "tone_control.h"
 
-#define TIMEOUT_BEEP_ON 2 // the value kept for on (settings.c default)
 #define BEEP_VOLUME_ZERO     2 // divider: (2 - divider) x 3 dB, from +6 dB (0) to -24 dB (10)
 #define BEEP_VOLUME_MAX      10
 #define BEEP_VOLUME_DB_STEP  3
@@ -52,7 +51,7 @@
 #define BEEP_RX_TALKER       0x08
 #define BEEP_RX_TALKER_BEGIN 0x10 // talker beep at the beginning too, not only at the end
 #define BEEP_CHOICES         4
-#define DMR_MIC_GAIN_MAX     20 // DM-32: the codec's mic gain (modem_digital_mic_gain()); 16 gives the usual level
+#define DMR_MIC_GAIN_MAX     20 // DM-32: dB, the level sent; MIC_LEVEL_NORMAL (16) is the usual one (mic_level.h)
 #define FM_MIC_GAIN_MAX      31 // DM-32: the FD6818 mic sensitivity (trx_set_mic_gain()), 26 the stock default
 #define VOX_THRESHOLD_MIN    1 // the VOX levels (vox.h): 1 the most sensitive; 0 (off) is only the default
 #define VOX_THRESHOLD_MAX    VOX_LEVELS
@@ -83,32 +82,6 @@ static void format_text(text_id_t id, char *buffer, size_t size)
 {
     snprintf(buffer, size, "%s", text(id));
 }
-
-/* Timeout beep: on / off (the last seconds of the transmit timeout beep); the byte is kept, 0: off */
-
-static void timeout_beep_format(char *buffer, size_t size)
-{
-    if (silent()) {
-        format_text(TEXT_N_A, buffer, size);
-    } else {
-        format_text((settings.tx_timeout_beep_x5_secs != 0) ? TEXT_ON : TEXT_OFF, buffer, size);
-    }
-}
-
-static void timeout_beep_change(int direction, uint8_t modifiers)
-{
-    (void)direction;
-    (void)modifiers;
-    if (!silent()) {
-        settings.tx_timeout_beep_x5_secs = (settings.tx_timeout_beep_x5_secs != 0) ? 0 : TIMEOUT_BEEP_ON;
-    }
-}
-
-static const ui_custom_t timeout_beep = {
-    .format = timeout_beep_format,
-    .change = timeout_beep_change,
-    .is_bool = true,
-};
 
 /* Beep volume: a divider, so up is a smaller one */
 
@@ -204,7 +177,7 @@ static const ui_custom_t rx_beep_item = {
     .change = rx_beep_change,
 };
 
-// Taken at each transmission: DMR into the codec (HRC7000SetMicGainDMR()), FM into the FD6818
+// DMR: every digital mode, after the automatic level (sound_voice_take()). FM: into the FD6818 at each transmission
 static const ui_number_t mic_gain_dmr = {
     .value = &settings.mic_gain_dmr,
     .min = 0,
@@ -429,9 +402,9 @@ static void tx_tone_format(uint8_t pattern, char *buffer, size_t size)
     format_text((pattern < SOUND_TX_TONE_PATTERNS) ? patterns[pattern] : TEXT_OFF, buffer, size);
 }
 
-static void tx_tone_change(uint8_t *pattern, int direction)
+static void tx_tone_change(uint8_t *pattern, int direction, int last)
 {
-    *pattern = (uint8_t)CLAMP(*pattern + direction, SOUND_TX_TONE_OFF, SOUND_TX_TONE_PATTERNS - 1);
+    *pattern = (uint8_t)CLAMP(*pattern + direction, SOUND_TX_TONE_OFF, last);
     sound_tx_tones_changed();
 }
 
@@ -452,7 +425,7 @@ static void air_start_format(char *buffer, size_t size)
 static void air_start_change(int direction, uint8_t modifiers)
 {
     (void)modifiers;
-    tx_tone_change(&sound_tx_tones.air_start, direction);
+    tx_tone_change(&sound_tx_tones.air_start, direction, SOUND_TX_TONE_PATTERNS - 1);
     tx_tone_try(sound_tx_tones.air_start, settings.beep_volume_divider);
 }
 
@@ -464,7 +437,7 @@ static void air_end_format(char *buffer, size_t size)
 static void air_end_change(int direction, uint8_t modifiers)
 {
     (void)modifiers;
-    tx_tone_change(&sound_tx_tones.air_end, direction);
+    tx_tone_change(&sound_tx_tones.air_end, direction, SOUND_TX_TONE_PATTERNS - 1);
     tx_tone_try(sound_tx_tones.air_end, settings.beep_volume_divider);
 }
 
@@ -480,16 +453,24 @@ static void air_level_change(int direction, uint8_t modifiers)
     sound_tx_tones_changed();
 }
 
+// Local start: the user's talk permit tone (CPS) after the patterns; on our speaker only, so not for the others (#855)
 static void local_start_format(char *buffer, size_t size)
 {
-    tx_tone_format(sound_tx_tones.local_start, buffer, size);
+    if (sound_tx_tones.local_start == SOUND_TX_TONE_CUSTOM) {
+        format_text(TEXT_TONE_CUSTOM, buffer, size);
+    } else {
+        tx_tone_format(sound_tx_tones.local_start, buffer, size);
+    }
 }
 
 static void local_start_change(int direction, uint8_t modifiers)
 {
     (void)modifiers;
-    tx_tone_change(&sound_tx_tones.local_start, direction);
-    tx_tone_try(sound_tx_tones.local_start, sound_tx_tones.local_volume);
+    tx_tone_change(&sound_tx_tones.local_start, direction, SOUND_TX_TONE_CUSTOM);
+    if (sound_tx_tones.local_start != SOUND_TX_TONE_OFF) { // as tx_tone_try()
+        ui_key_beep(NULL);
+        sound_play_volume(sound_local_start_tone(), sound_tx_tones.local_volume);
+    }
 }
 
 static void local_end_format(char *buffer, size_t size)
@@ -500,7 +481,7 @@ static void local_end_format(char *buffer, size_t size)
 static void local_end_change(int direction, uint8_t modifiers)
 {
     (void)modifiers;
-    tx_tone_change(&sound_tx_tones.local_end, direction);
+    tx_tone_change(&sound_tx_tones.local_end, direction, SOUND_TX_TONE_PATTERNS - 1);
     tx_tone_try(sound_tx_tones.local_end, sound_tx_tones.local_volume);
 }
 
@@ -520,7 +501,8 @@ static void local_volume_change(int direction, uint8_t modifiers)
 
 static void tail_format(char *buffer, size_t size)
 {
-    static const text_id_t tails[SOUND_TAILS] = {TEXT_OFF, TEXT_TAIL_PHASE, TEXT_TAIL_55HZ};
+    static const text_id_t tails[SOUND_TAILS] = {TEXT_OFF, TEXT_TAIL_PHASE, TEXT_TAIL_55HZ,
+                                                 TEXT_TAIL_PHASE_180};
 
     format_text((sound_tx_tones.tail < SOUND_TAILS) ? tails[sound_tx_tones.tail] : TEXT_OFF, buffer, size);
 }
@@ -578,21 +560,20 @@ static const ui_list_t tx_tones = {
 };
 
 static const ui_item_t sound_options_items[] = {
-    {TEXT_TIMEOUT_BEEP, ICONS_COUNT, UI_ITEM_CUSTOM, &timeout_beep, NULL},
-    {TEXT_BEEP_VOLUME, ICONS_COUNT, UI_ITEM_CUSTOM, &beep_volume, NULL},
+    {TEXT_BEEP_VOLUME, ICONS_COUNT, UI_ITEM_CUSTOM, &beep_volume, NULL, TEXT_GROUP_BEEPS},
     {TEXT_DMR_BEEP, ICONS_COUNT, UI_ITEM_CUSTOM, &dmr_beep, NULL},
     {TEXT_RX_BEEP, ICONS_COUNT, UI_ITEM_CUSTOM, &rx_beep_item, NULL},
-    {TEXT_FM_TX_TONES, ICONS_COUNT, UI_ITEM_LIST, &tx_tones, NULL},
+    {TEXT_AUDIO_PROMPT, ICONS_COUNT, UI_ITEM_CUSTOM, &prompt, NULL},
+    {TEXT_FM_TX_TONES, ICONS_COUNT, UI_ITEM_LIST, &tx_tones, NULL, TEXT_GROUP_TRANSMIT},
     {TEXT_DMR_MIC_GAIN, ICONS_COUNT, UI_ITEM_NUMBER, &mic_gain_dmr, NULL},
     {TEXT_FM_MIC_GAIN, ICONS_COUNT, UI_ITEM_NUMBER, &mic_gain_fm, NULL},
     {TEXT_VOX_THRESHOLD, ICONS_COUNT, UI_ITEM_CUSTOM, &vox_threshold, NULL},
     {TEXT_VOX_TAIL, ICONS_COUNT, UI_ITEM_CUSTOM, &vox_tail, NULL},
-    {TEXT_AUDIO_PROMPT, ICONS_COUNT, UI_ITEM_CUSTOM, &prompt, NULL},
-    {TEXT_DMR_RX_AGC, ICONS_COUNT, UI_ITEM_CUSTOM, &dmr_rx_agc, NULL},
-    {TEXT_APRS_DENOISE, ICONS_COUNT, UI_ITEM_CUSTOM, &aprs_denoise, NULL},
-    {TEXT_APRS_SOUND, ICONS_COUNT, UI_ITEM_CUSTOM, &aprs_sound, NULL},
-    {TEXT_BASS, ICONS_COUNT, UI_ITEM_CUSTOM, &bass, NULL},
+    {TEXT_BASS, ICONS_COUNT, UI_ITEM_CUSTOM, &bass, NULL, TEXT_GROUP_RECEIVE},
     {TEXT_TREBLE, ICONS_COUNT, UI_ITEM_CUSTOM, &treble, NULL},
+    {TEXT_DMR_RX_AGC, ICONS_COUNT, UI_ITEM_CUSTOM, &dmr_rx_agc, NULL},
+    {TEXT_APRS_SOUND, ICONS_COUNT, UI_ITEM_CUSTOM, &aprs_sound, NULL},
+    {TEXT_APRS_DENOISE, ICONS_COUNT, UI_ITEM_CUSTOM, &aprs_denoise, NULL},
 };
 
 const ui_list_t sound_options = {

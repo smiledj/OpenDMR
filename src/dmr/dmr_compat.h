@@ -344,7 +344,10 @@ void soundTerminateSound(void);
 bool soundReceiveData(void);
 void soundStopMicCapture(void);
 void sound_mic_start(void);                               // P25: the mic capture without the DMR engine
+void sound_mic_by_parts(bool on);                         // SSB: the capture without the copy in the interrupt
+bool sound_mic_part(int16_t out[WAV_BUFFER_SIZE / 2]);    // then: a few samples more of 10 ms, true at the last
 bool sound_mic_take(int16_t out[WAV_BUFFER_SIZE / 2]);    // the next 10 ms of it, false if none yet
+bool sound_voice_take(int16_t out[WAV_BUFFER_SIZE / 2]);  // the same at the voice encoders' level (mic_level.h)
 void soundTickRXBuffer(void);
 extern volatile int sound_rx_prebuffer; // buffers (10 ms) before the playback starts; DMR: 12
 void soundSetupBuffer(void);    // currentWaveBuffer: the next one to fill
@@ -361,8 +364,6 @@ typedef union {
 extern audio_and_hotspot_buffer_t audioAndHotspotDataBuffer;
 
 void codecInit(bool from_voice_prompts);
-void codecDecode(uint8_t *data, int blocks);
-void codecEncodeBlock(uint8_t *data);
 
 /* The hotspot (services/hotspot.c) */
 

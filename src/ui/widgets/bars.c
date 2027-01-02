@@ -343,6 +343,9 @@ static void draw_menu_mark(int32_t x, int32_t cy, theme_colour_t colour)
 
 static const char *hint_key_name(bars_key_t key)
 {
+    if (key == BARS_KEY_DIGITS) {
+        return "1-9";
+    }
     if (key == BARS_KEY_PTT) {
         return "PTT";
     }

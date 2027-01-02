@@ -207,7 +207,8 @@ typedef enum {
     BARS_KEY_MENU,       // the menu key (left)
     BARS_KEY_BACK,       // the back key (right)
     BARS_KEY_ARROWS_KNOB, // the arrows' mark and the knob's: the arrows lit and the knob do the same thing
-    BARS_KEY_PTT          // the PTT, by name (the SSTV page: it sends the image)
+    BARS_KEY_PTT,         // the PTT, by name (the SSTV page: it sends the image)
+    BARS_KEY_DIGITS       // the digits 1 to 9 (the icon menus)
 } bars_key_t;
 // The arrows lit in the arrows' mark (bars_hint_t.arrows): the others dim; none given: all lit
 #define BARS_ARROW_UP    0x01
@@ -298,7 +299,7 @@ void layout_text(const char *text, const font_t *const *fonts, int fonts_count, 
 
 // ---- S meter: S1 - S9, then +10 - +40 dB (the transmit panel, the lists... come with their screens) ----
 #define S_METER_HEIGHT         66
-#define S_METER_COMPACT_HEIGHT 28 // the reading, a bar and its scale under it
+#define S_METER_COMPACT_HEIGHT 28 // the reading, a bar and its scale under it, the dBm
 
 typedef struct {
     bool compact;
@@ -306,10 +307,11 @@ typedef struct {
     bool open;      // squelch open (audio): the reading in the receive colour
     int8_t s_units; // 0 to 9
     int8_t over_s9; // dB over S9, 0 to 60
+    int16_t dbm;    // shown by the compact form
 } s_meter_data_t;
 
-// s_units / over_s9 from the receiver's shown signal in dBm (radio_signal_dbm()): S1 at -121 dBm, 6 dB a unit, S9 at
-// -73 dBm
+// s_units / over_s9 / dbm from the receiver's shown signal in dBm (radio_signal_dbm()): S1 at -121 dBm, 6 dB a unit,
+// S9 at -73 dBm
 void s_meter_set_signal(s_meter_data_t *data, int dbm);
 // rows y .. y + (compact ? S_METER_COMPACT_HEIGHT : S_METER_HEIGHT) - 1
 void s_meter_draw(int32_t y, const s_meter_data_t *data);
@@ -319,20 +321,20 @@ void s_meter_draw_bar(int32_t x, int32_t y, int32_t w, int32_t h, const s_meter_
 void s_meter_draw_column(int32_t x, int32_t y, int32_t w, int32_t h, const s_meter_data_t *data);
 
 // ---- List: title bar, rows of a number, a name and a value (menus, settings) ----
-#define LIST_VIEW_ROWS       9 // rows on the screen, the selected one in the middle (OpenGD77 menus)
+#define LIST_VIEW_ROWS       9 // rows on the screen at the normal font size
 #define LIST_VIEW_ROW_HEIGHT 28 // 9 rows end at 286: the hint bar under them
 #define LIST_VIEW_TOP        34
 
-// The menus' font size (Display options, extra_options_font_size()): the list screens (ui/list.c and the screens
-// that draw with list_view_draw_row_shown()) show fewer, taller rows of a larger font, the same screenful:
-// Normal (17 px, 9 rows of 28) or Large (20 px, 7 of 36)
+// The menus' font size (Display options, extra_options_font_size()): the rows of all the lists and pages
+// (list_view_draw_row(), list_view_draw_row2()) are taller, of a larger font, the same screenful: Normal (17 px, 9 rows
+// of 28, 5 two-line ones of 44) or Large (20 px, 7 of 36, 5 of 50). A page of its own layout goes by these heights
 int32_t list_view_rows_shown(void);
 int32_t list_view_row_height_shown(void);
+int32_t list_view_row2_height_shown(void);
 const font_t *list_view_font_shown(void);       // the size's font
 const font_t *list_view_small_font_shown(void); // one size smaller (a long name or value is cut in it)
 
-#define LIST_VIEW_ROWS2       5 // two-line rows (e.g. last heard) between the title and the soft keys
-#define LIST_VIEW_ROW2_HEIGHT 44
+#define LIST_VIEW_ROWS2 5 // two-line rows (e.g. last heard) between the title and the soft keys
 
 typedef struct {
     icons_id_t icon; // ICONS_COUNT: none
@@ -352,15 +354,15 @@ typedef struct {
     bool checked;
 } list_view_row_t;
 
-void list_view_draw_row(int32_t row, const list_view_row_t *data);  // row 0 (top) .. LIST_VIEW_ROWS - 1
-// The same at the chosen font size (above): row 0 .. list_view_rows_shown() - 1 (the menu lists)
-void list_view_draw_row_shown(int32_t row, const list_view_row_t *data);
-// The same row at y (rows y .. y + LIST_VIEW_ROW_HEIGHT - 1) on a screen of its own layout; separator: the line under
-void list_view_draw_row_at(int32_t y, const list_view_row_t *data, bool separator);
+// At the chosen font size (above): row 0 (top) .. list_view_rows_shown() - 1
+void list_view_draw_row(int32_t row, const list_view_row_t *data);
+// The row at y, h high (rows y .. y + h - 1), on a screen of its own layout; h: list_view_row_height_shown(), or
+// LIST_VIEW_ROW_HEIGHT where there is no room for the large size (the normal font then); separator: the line under
+void list_view_draw_row_at(int32_t y, int32_t h, const list_view_row_t *data, bool separator);
 // The swatch of a row in any colour (native format), drawn after the row
 void list_view_fill_swatch(int32_t row, uint16_t colour);
-// Two-line row: name, sub under it, value right aligned on the middle; rows y .. y + LIST_VIEW_ROW2_HEIGHT - 1
-// (under the title: y = LIST_VIEW_TOP + (row * LIST_VIEW_ROW2_HEIGHT), row 0 .. LIST_VIEW_ROWS2 - 1)
+// Two-line row: name, sub under it, value right aligned on the middle; rows y .. y +
+// list_view_row2_height_shown() - 1 (under the title: y = LIST_VIEW_TOP + (row * that), row 0 .. LIST_VIEW_ROWS2 - 1)
 void list_view_draw_row2(int32_t y, const list_view_row_t *data);
 // Text under the title (results, confirmations, empty list): up to two lines, left aligned; NULL: no line
 void list_view_draw_text(const char *line1, const char *line2, theme_colour_t colour);
@@ -392,6 +394,45 @@ void grid_view_draw_cell(int32_t x, int32_t y, int32_t w, const grid_view_cell_t
 void grid_view_draw_box(int32_t x, int32_t y, int32_t w, int32_t h, bool selected);
 // Under the tiles: up and down marks, lit when there are rows that way (none when all the rows are shown)
 void grid_view_draw_scroll(int32_t top, int first_row, int rows);
+
+// ---- Settings (settings_view.c): the rows of a page of settings, of different heights, the selected one opened ----
+#define SETTINGS_VIEW_TOP    (LIST_VIEW_TOP + 1)
+#define SETTINGS_VIEW_HEIGHT (WIDGET_HINT_BAR_TOP - 1 - SETTINGS_VIEW_TOP)
+
+typedef struct {
+    const char *heading; // of the group that begins with this row; NULL: none
+    const char *name;
+    const char *value; // NULL or "": none
+    bool selected;
+    bool is_bool;    // a switch while the value is On or Off
+    bool adjustable; // the knob and LEFT / RIGHT change it
+    bool opens;      // the menu key does something
+    bool has_range;  // number, min and max: a slider
+    int16_t number;
+    int16_t min;
+    int16_t max;
+    const text_id_t *options; // a choice: all of them, option the one chosen; NULL: not one
+    uint8_t options_count;
+    uint8_t option;
+} settings_view_row_t;
+
+int32_t settings_view_height(const settings_view_row_t *row); // with its heading
+void settings_view_draw(int32_t y, const settings_view_row_t *row);
+
+// ---- Icon grid (icon_grid.c): a menu as large icons, their names under them, all on one page ----
+#define ICON_GRID_COLUMNS 3
+#define ICON_GRID_CELLS   9
+
+typedef struct {
+    uint8_t icon; // icons_large_id_t
+    const char *name;
+    const char *value; // a short one beside the icon; NULL: none
+    bool selected;
+} icon_grid_cell_t;
+
+void icon_grid_draw_cell(int index, const icon_grid_cell_t *cell);
+// The place after a step: dx along the reading order, dy in the column, both going round
+int icon_grid_move(int index, int count, int dx, int dy);
 
 // ---- Digit entry: a number typed on the keypad, large (docs/manual number-entry.png) ----
 #define DIGIT_ENTRY_MAX 8

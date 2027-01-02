@@ -255,6 +255,12 @@ static void set_tx_tone(uint16_t tone)
     fd68xx_set_tx_tone(tone);
 }
 
+// FM's gain (AGC_3) has the LNA one step down, 2 dB by the BK4819 manual (not measured on this chip)
+static int8_t am_gain_step(void)
+{
+    return fd68xx_am_gain_step(2);
+}
+
 trx_driver_t trx_fd6818b = {
     .name = "FD6818B",
     .id = 0x4829,
@@ -272,7 +278,8 @@ trx_driver_t trx_fd6818b = {
     .set_demod = set_demod,
     .set_bandwidth = fd68xx_set_bandwidth,
     .am_gain_reset = fd68xx_am_gain_reset,
-    .am_gain_step = fd68xx_am_gain_step,
+    .am_gain_step = am_gain_step,
+    .am_wide = fd68xx_am_wide,
 
     .idle = fd68xx_idle,
     .set_band = set_band,
@@ -296,6 +303,7 @@ trx_driver_t trx_fd6818b = {
     .tx_tail_end = fd68xx_tx_tail_end,
     .tx_fsk = fd68xx_tx_fsk,
     .tx_baseband = fd68xx_tx_baseband,
+    .tx_tones = fd68xx_tx_tones,
     .ssb_baseband = fd68xx_ssb_baseband,
     .wide_baseband = wide_baseband,
     .rf_gain = fd68xx_rf_gain,

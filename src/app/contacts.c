@@ -42,6 +42,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "widgets.h"
+#include "icons_large.h"
 #include "codeplug_text.h"
 #include "settings.h"
 #include "codeplug.h"
@@ -52,6 +53,7 @@
 #include "quick_keys.h"
 #include "sound.h"
 #include "group_lists.h"
+#include "lock_screen.h"
 #include "contacts.h"
 
 #define RESULT_MS        2000 // menuContactListTimeout, menuContactDetailsTimeout
@@ -69,6 +71,28 @@ void contacts_set_tx(uint32_t id, bool private_call, int timeslot)
         tx_target_set_timeslot(timeslot);
     }
     settings_save_if_changed();
+}
+
+void contacts_ask(dmr_csbk_kind_t kind, uint32_t id)
+{
+    if (!call_alert_ask(kind, id)) {
+        ui_notify(TEXT_SMS_FAILED, TEXT_COUNT, UI_NOTICE_ERROR, RESULT_MS);
+        ui_key_beep(SOUND_ERROR);
+    }
+}
+
+// The left key on a call alert's notice: a private call to its caller, ready for the PTT
+static void call_back(void)
+{
+    if (!lock_screen_is_keypad_locked() && (call_alert_caller() != 0)) {
+        contacts_set_tx(call_alert_caller(), true, 0);
+        ui_home();
+    }
+}
+
+void contacts_init(void)
+{
+    ui_set_notice_action(UI_NOTICE_CALL, call_back, TEXT_CALL_BACK);
 }
 
 // Sent on the channel of the home screen (FM only), then back to the list
@@ -216,7 +240,7 @@ static void list_draw_show(void)
     if (count == 0) {
         list_view_row_t row = {.icon = ICONS_COUNT, .name = text(TEXT_LIST_EMPTY), .dimmed = true};
 
-        list_view_draw_row_shown(0, &row);
+        list_view_draw_row(0, &row);
         return;
     }
 
@@ -237,7 +261,7 @@ static void list_draw_show(void)
 
         list_view_row_t data = {.icon = ICONS_COUNT, .name = name, .selected = (index == selected)};
 
-        list_view_draw_row_shown(row, &data);
+        list_view_draw_row(row, &data);
     }
 }
 
@@ -258,14 +282,20 @@ enum {
     ACTION_SELECT_TX,
     ACTION_EDIT,
     ACTION_DELETE,
+    ACTION_ALERT, // private calls only (call_alert.h)
+    ACTION_CHECK,
     ACTIONS
 };
 
-static const text_id_t action_labels[ACTIONS] = {TEXT_SELECT_TX, TEXT_EDIT_CONTACT, TEXT_DELETE_CONTACT};
+static const text_id_t action_labels[ACTIONS] = {TEXT_SELECT_TX, TEXT_EDIT_CONTACT, TEXT_DELETE_CONTACT,
+                                                TEXT_CALL_ALERT, TEXT_RADIO_CHECK};
 
 static int action_count(void)
 {
-    return list.kind->dtmf ? 1 : ACTIONS;
+    if (list.kind->dtmf) {
+        return 1;
+    }
+    return (contact.call_type == CODEPLUG_CALL_PRIVATE) ? ACTIONS : ACTION_ALERT;
 }
 
 static void delete_answered(bool yes)
@@ -301,6 +331,11 @@ static void do_action(int action)
                                            .answered = delete_answered};
                 ui_replace(&message_box_screen, &question);
             }
+            break;
+        case ACTION_ALERT:
+        case ACTION_CHECK:
+            contacts_ask((action == ACTION_ALERT) ? DMR_CSBK_ALERT : DMR_CSBK_CHECK, contact.id);
+            ui_pop(); // the notice tells how it goes
             break;
     }
 }
@@ -611,8 +646,16 @@ static const ui_item_t contacts_items[] = {
     {TEXT_TG_LISTS, ICONS_TALKGROUP, UI_ITEM_SCREEN, &pick_list_screen, (void *)&group_lists},
 };
 
+static const uint8_t contacts_menu_icons[] = {
+    ICONS_LARGE_CONTACT,
+    ICONS_LARGE_KEYS,
+    ICONS_LARGE_CONTACT_ADD,
+    ICONS_LARGE_CONTACTS,
+};
+
 const ui_list_t contacts_menu = {
     .title = TEXT_CONTACTS,
     .items = contacts_items,
     .count = sizeof(contacts_items) / sizeof(contacts_items[0]),
+    .large_icons = contacts_menu_icons,
 };

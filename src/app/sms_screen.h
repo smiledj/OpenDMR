@@ -35,6 +35,8 @@
 
 extern const ui_custom_t sms_menu_entry; // the main menu's "Messages" (its unread count; opens the menu)
 extern const ui_custom_t sms_format_item; // the options' DMR format (Hytera / Motorola / DMR)
+void sms_screen_open(void);               // the messages' menu pushed (the satellite screen, #761)
+void sms_screen_write_aprs(const char *call); // writing to an APRS station; a notice on a channel without APRS messages
 void sms_screen_init(void);               // at start: the new message notice's left key reads it
 
 #endif

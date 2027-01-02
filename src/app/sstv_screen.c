@@ -27,12 +27,13 @@
  */
 
 /*
- * OpenDMR, screen: SSTV (#662). The receive view: the image of the received slot fitted over the card (the last one
- * dimmed while waiting, with its time and mode; the one coming row by row, a white line under the rows in), the card
- * under a line with the receiver's state (waiting, receiving: the mode, the frames, the sync, the tone's offset, the signal). The
- * knob opens the zoom view: the original from the flash fitted, 1:1 or 2:1 (knob), moved with the arrows, a map of the
- * whole in its corner. The PTT opens the send view (the image the CPS loaded, else the one received), the PTT there
- * sends it, the back key or the PTT stops it. The menu key: view, send either image, the receiver, its beep.
+ * OpenDMR, screen: SSTV (#662). The receive view: a received image of the flash fitted over the card (dimmed while
+ * waiting, with its time and mode: the newest one, the arrows go through those before it (#778); the one coming row by
+ * row, a white line under the rows in), the card under a line with the receiver's state (waiting, receiving: the mode,
+ * the frames, the sync, the tone's offset, the signal). The knob opens the zoom view: the original from the flash
+ * fitted, 1:1 or 2:1 (knob), moved with the arrows, a map of the whole in its corner. The PTT opens the send view (the
+ * image the CPS loaded, else the received one shown), the PTT there sends it, the back key or the PTT stops it. The
+ * menu key: view, send either image, the receiver, its beep, delete.
  * The receiver runs while the page is open (sstv_rx_want()); from a satellite's pass the Doppler goes on.
  */
 
@@ -94,14 +95,17 @@
 #define SEND_Y1   284
 #define ROW_PITCH 23
 
+// The two images this page keeps the header of: the received one shown, the one to send
+enum { IMAGE_RX, IMAGE_TX, IMAGES };
+
 typedef enum { VIEW_RX, VIEW_ZOOM, VIEW_CONFIRM, VIEW_SENDING } view_t;
 
-// An image as shown: a slot, its mode, the frames there
+// An image as shown: its address, its mode, the frames there
 typedef struct {
-    int slot;
+    uint32_t base;
     const sstv_mode_info *m;
     int avail;
-    uint32_t gen; // changes when the slot holds another image (the rows' keys)
+    uint32_t gen; // changes when another image is there (the rows' keys)
     bool dim;
 } shown_t;
 
@@ -111,68 +115,102 @@ static bool rx_on;             // the menu's switch: the receiver while the page
 static int zoom;               // 0 fit, 1 1:1, 2 2:1
 static int32_t pan_x;          // the zoom view's top left, in the shown image's pixels
 static int32_t pan_y;
-static int send_slot;
+static int send_image; // IMAGE_x
 static int ticks;
 static sstv_rx_status_t rx;
 static sstv_tx_status_t tx;
 static sstv_rx_state rx_was;
-static sstv_slot_info info[SSTV_SLOTS];
-static bool info_read[SSTV_SLOTS];
-static uint32_t slot_gen[SSTV_SLOTS];
+static sstv_slot_info info[IMAGES];
+static bool info_read[IMAGES];
+static uint32_t image_gen[IMAGES];
+static sstv_store_image list[SSTV_STORE_IMAGES]; // the received ones, the newest first
+static int list_count;
+static int shown;              // of the list: the one shown
 static bool sending;
 static uint8_t rgb[FB_WIDTH * 3];
 static uint16_t row[FB_WIDTH];
 
-static void read_info(int slot)
+static uint32_t image_base(int image)
 {
-    if (!sstv_store_info(slot, &info[slot])) {
-        info[slot].valid = false;
-    }
-    info_read[slot] = true;
-    slot_gen[slot]++;
+    return (image == IMAGE_TX) ? SSTV_STORE_TX : list[shown].base;
 }
 
-static bool slot_has_image(int slot)
+static void read_info(int image)
 {
-    if (!info_read[slot]) {
-        read_info(slot);
+    info[image].valid = false;
+    if ((image == IMAGE_TX) || (shown < list_count)) {
+        (void)sstv_store_info(image_base(image), &info[image]);
     }
-    return info[slot].valid && (info[slot].written > 0);
+    info_read[image] = true;
+    image_gen[image]++;
 }
 
-// The received slot as shown now: the image coming (its frames as they are stored), else the slot's
-static bool rx_shown(shown_t *s)
+// The received images looked for again (one came, one went): the newest shown, or the one shown kept
+static void read_list(bool newest)
+{
+    uint32_t number = (shown < list_count) ? list[shown].number : 0;
+
+    list_count = sstv_store_list(list);
+    shown = MIN(shown, MAX(list_count - 1, 0));
+    for (int i = 0; i < list_count; i++) {
+        if (newest || (list[i].number == number)) {
+            shown = i;
+            break;
+        }
+    }
+    read_info(IMAGE_RX);
+}
+
+static void show_step(int step)
+{
+    int next = CLAMP(shown + step, 0, MAX(list_count - 1, 0));
+
+    if (next != shown) {
+        shown = next;
+        read_info(IMAGE_RX);
+    }
+}
+
+static bool has_image(int image)
+{
+    if (!info_read[image]) {
+        read_info(image);
+    }
+    return info[image].valid && (info[image].written > 0);
+}
+
+// The received image shown not replaced by one that came while a menu was open over the page (no poll() there)
+static bool still_there(void)
+{
+    sstv_slot_info now;
+
+    return (shown < list_count) && sstv_store_info(list[shown].base, &now) && (now.number == list[shown].number);
+}
+
+static bool image_shown(int image, shown_t *s)
 {
     memset(s, 0, sizeof(*s));
-    s->slot = SSTV_SLOT_RX;
-    if (rx.state == SSTV_RX_RECEIVING) {
-        s->m = sstv_mode_get(rx.mode);
-        s->avail = rx.stored;
-        s->gen = (rx.images << 8) | 1u;
-        return s->m != NULL;
-    }
-    if (!slot_has_image(SSTV_SLOT_RX)) {
+    if (!has_image(image)) {
         return false;
     }
-    s->m = sstv_mode_get(info[SSTV_SLOT_RX].mode);
-    s->avail = info[SSTV_SLOT_RX].written;
-    s->gen = slot_gen[SSTV_SLOT_RX] << 8;
+    s->base = image_base(image);
+    s->m = sstv_mode_get(info[image].mode);
+    s->avail = info[image].written;
+    s->gen = (image_gen[image] << 8) | ((image == IMAGE_TX) ? 2u : 0u);
     return s->m != NULL;
 }
 
-static bool slot_shown(int slot, shown_t *s)
+// The receive view's image now: the one coming (its frames as they are stored), else the received one shown
+static bool rx_shown(shown_t *s)
 {
-    if (slot == SSTV_SLOT_RX) {
-        return rx_shown(s);
+    if (rx.state != SSTV_RX_RECEIVING) {
+        return image_shown(IMAGE_RX, s);
     }
     memset(s, 0, sizeof(*s));
-    s->slot = slot;
-    if (!slot_has_image(slot)) {
-        return false;
-    }
-    s->m = sstv_mode_get(info[slot].mode);
-    s->avail = info[slot].written;
-    s->gen = (slot_gen[slot] << 8) | 2u;
+    s->base = rx.base;
+    s->m = sstv_mode_get(rx.mode);
+    s->avail = (rx.base != 0) ? rx.stored : 0;
+    s->gen = (rx.images << 8) | 1u;
     return s->m != NULL;
 }
 
@@ -230,12 +268,12 @@ static void draw_image(const shown_t *s, int32_t bx, int32_t by, int32_t bw, int
         }
         if (fb_hashing()) {
             fb_hash_rect(x0, y, x1, y + 1,
-                         fb_hash_key(KEY_IMAGE, line | (present << 16) | (s->slot << 20), (int32_t)start,
-                                     (int32_t)step, x0 | (count << 16), s->gen ^ (s->dim ? 0x80000000u : 0)));
+                         fb_hash_key(KEY_IMAGE, line | (present << 16) | (int32_t)((s->base >> 12) << 20),
+                                     (int32_t)start, (int32_t)step, x0 | (count << 16), s->gen ^ (s->dim ? 0x80000000u : 0)));
             continue;
         }
         if (!fb_window_rows(y, y + 1) ||
-            !sstv_view_line(s->slot, m, s->avail, line, start, step, count, rgb)) {
+            !sstv_view_line(s->base, m, s->avail, line, start, step, count, rgb)) {
             continue;
         }
         for (int i = 0; i < count; i++) {
@@ -331,23 +369,31 @@ static void draw_status(void)
 
 // ---- The receive view ----
 
-// "Last 12:38 PD120": the image in the received slot; false: none
-static bool format_last(char *out, size_t size)
+// The received image shown: "Last 12:38 PD120", its place too when there are more: "2/7 12-26 12:38 PD120"; false: none
+static bool format_shown(char *out, size_t size)
 {
-    char when[8] = "";
-    const sstv_slot_info *in = &info[SSTV_SLOT_RX];
+    char when[16] = "";
+    const sstv_slot_info *in = &info[IMAGE_RX];
     const sstv_mode_info *m;
 
-    if (!slot_has_image(SSTV_SLOT_RX) || ((m = sstv_mode_get(in->mode)) == NULL)) {
+    if (!has_image(IMAGE_RX) || ((m = sstv_mode_get(in->mode)) == NULL)) {
         return false;
     }
     if (in->time != 0) {
         datetime_fields_t t;
 
         datetime_to_fields(in->time + datetime_local_offset(in->time), &t);
-        snprintf(when, sizeof(when), "%02u:%02u", t.hour, t.minute);
+        if (list_count > 1) {
+            snprintf(when, sizeof(when), "%02u-%02u %02u:%02u", t.month, t.day, t.hour, t.minute);
+        } else {
+            snprintf(when, sizeof(when), "%02u:%02u", t.hour, t.minute);
+        }
     }
-    snprintf(out, size, "%s %s %s", text(TEXT_SSTV_LAST), when, m->name);
+    if (list_count > 1) {
+        snprintf(out, size, "%d/%d %s %s", shown + 1, list_count, when, m->name);
+    } else {
+        snprintf(out, size, "%s %s %s", text(TEXT_SSTV_LAST), when, m->name);
+    }
     return true;
 }
 
@@ -387,7 +433,7 @@ static void draw_rx_card(bool fm)
     } else {
         draw_text_fitted(CARD_X, y + 3, text(TEXT_SSTV_WAITING), &font_roboto14, CARD_W, colour);
     }
-    if (!format_last(buffer, sizeof(buffer))) {
+    if (!format_shown(buffer, sizeof(buffer))) {
         snprintf(buffer, sizeof(buffer), "%s", text(TEXT_SSTV_ANY_MODE));
     }
     draw_text_fitted(CARD_X, y + 33, buffer, &font_roboto12, CARD_W - 60, THEME_COLOUR_TEXT_DIM);
@@ -527,7 +573,7 @@ static void draw_send(void)
     codeplug_channel_t ch;
     bool fm = channel_is_fm(&ch);
     shown_t s;
-    bool has = slot_shown(send_slot, &s);
+    bool has = image_shown(send_image, &s);
     int32_t top = 0;
     int32_t height = 0;
     uint32_t scale = 256;
@@ -575,7 +621,7 @@ static void draw_send(void)
 
     separator_draw(CARD_X, SEND_Y0, CARD_W);
     draw_send_row(0, text(TEXT_SSTV_IMAGE),
-                  text((send_slot == SSTV_SLOT_RX) ? TEXT_SSTV_RECEIVED : TEXT_SSTV_LOADED));
+                  text((send_image == IMAGE_RX) ? TEXT_SSTV_RECEIVED : TEXT_SSTV_LOADED));
     if (!has) {
         draw_send_row(1, "", text(TEXT_SSTV_NO_IMAGE));
     } else {
@@ -619,29 +665,27 @@ static void draw(void)
 
 // ---- Keys, the menu ----
 
-static void open_send(int slot)
+static void open_send(int image)
 {
-    send_slot = slot;
-    if (!info_read[slot]) {
-        read_info(slot);
-    }
+    send_image = image;
     view = VIEW_CONFIRM;
 }
 
-// The PTT on the receive view: the CPS's image when there is one, else the one received
+// The PTT on the receive view: the CPS's image when there is one, else the received one shown
 static void open_send_default(void)
 {
-    open_send(slot_has_image(SSTV_SLOT_TX) ? SSTV_SLOT_TX : SSTV_SLOT_RX);
+    open_send(has_image(IMAGE_TX) ? IMAGE_TX : IMAGE_RX);
 }
 
 static void start_send(void)
 {
     codeplug_channel_t ch;
 
-    if (lock_screen_refuses_tx() || !slot_has_image(send_slot) || !channel_is_fm(&ch)) {
+    if (lock_screen_refuses_tx() || !has_image(send_image) || !channel_is_fm(&ch) ||
+        ((send_image == IMAGE_RX) && !still_there())) {
         return;
     }
-    if (sstv_tx_send(send_slot)) {
+    if (sstv_tx_send(image_base(send_image))) {
         sending = true;
         view = VIEW_SENDING;
         sstv_tx_status(&tx);
@@ -666,14 +710,14 @@ static void view_select(void)
 static void send_rx_select(void)
 {
     ui_pop();
-    open_send(SSTV_SLOT_RX);
+    open_send(IMAGE_RX);
 }
 
 static void send_tx_select(void)
 {
-    read_info(SSTV_SLOT_TX); // the CPS may have written it meanwhile
+    read_info(IMAGE_TX); // the CPS may have written it meanwhile
     ui_pop();
-    open_send(SSTV_SLOT_TX);
+    open_send(IMAGE_TX);
 }
 
 static void rx_switch_format(char *buffer, size_t size)
@@ -703,17 +747,18 @@ static void beep_change(int direction, uint8_t modifiers)
 
 static const ui_custom_t beep_item = {.format = beep_format, .change = beep_change, .is_bool = true};
 
-// Delete the received image: its header erased, the slot reads as empty. Not while an image is coming in (the
-// writer's) or one is going out (sending may read this slot).
+// Delete the received image shown (the next older one shown then). Not while an image is coming in (the writer's) or
+// one is going out (it may be this one).
 static void clear_select(void)
 {
     bool ok;
 
-    if ((rx.state == SSTV_RX_RECEIVING) || sending || !slot_has_image(SSTV_SLOT_RX)) {
+    sstv_rx_status(&rx);
+    if ((rx.state == SSTV_RX_RECEIVING) || sending || !still_there()) {
         return;
     }
-    ok = sstv_store_clear(SSTV_SLOT_RX);
-    info_read[SSTV_SLOT_RX] = false; // read again: empty now
+    ok = sstv_store_delete(image_base(IMAGE_RX));
+    read_list(false);
     ui_pop();
     ui_notify(TEXT_SSTV_CLEAR, ok ? TEXT_SSTV_DELETED : TEXT_ERROR, ok ? UI_NOTICE_OK : UI_NOTICE_ERROR, 2000);
 }
@@ -771,14 +816,14 @@ static bool poll(void)
 
     sstv_rx_status(&rx);
     sstv_tx_status(&tx);
-    if (rx.images != was.images) {
-        read_info(SSTV_SLOT_RX); // a new image: its rows' keys new
+    if ((rx.state != SSTV_RX_RECEIVING) && ((rx_was == SSTV_RX_RECEIVING) || (rx.ended != was.ended))) {
+        // it is in the flash, whole once its end is too (the writer's task is behind the receiver); in the send views
+        // the image they are about stays
+        read_list((view == VIEW_RX) || (view == VIEW_ZOOM));
     }
-    if ((rx_was == SSTV_RX_RECEIVING) && (rx.state != SSTV_RX_RECEIVING)) {
-        read_info(SSTV_SLOT_RX); // in the flash whole: its time, its frames
-        if ((rx.decoded > 0) && !extra_option(EXTRA_OPTION_SSTV_BEEP_OFF)) {
-            sound_play(SOUND_SMS);
-        }
+    if ((rx_was == SSTV_RX_RECEIVING) && (rx.state != SSTV_RX_RECEIVING) && (rx.decoded >= SSTV_STORE_SHOWN) &&
+        !extra_option(EXTRA_OPTION_SSTV_BEEP_OFF)) {
+        sound_play(SOUND_SMS);
     }
     rx_was = rx.state;
     if (sending && !sstv_tx_running()) {
@@ -812,6 +857,8 @@ static void enter(void *arg)
         memset(info_read, 0, sizeof(info_read));
         sstv_rx_status(&rx);
         rx_was = rx.state;
+        list_count = 0;
+        read_list(true);
         sstv_rx_want(SSTV_RX_WHO_SCREEN, true);
     }
     poll();
@@ -906,6 +953,16 @@ static bool handle(const ui_event_t *ev)
         if (press && (ev->key == UI_KEY_PTT)) {
             open_send_default();
             return true;
+        }
+        if (step && (rx.state != SSTV_RX_RECEIVING) && (list_count > 1)) { // the received ones: right, down: older
+            if ((ev->key == UI_KEY_LEFT) || (ev->key == UI_KEY_UP)) {
+                show_step(-1);
+                return true;
+            }
+            if ((ev->key == UI_KEY_RIGHT) || (ev->key == UI_KEY_DOWN)) {
+                show_step(1);
+                return true;
+            }
         }
         if (ev->type == UI_EVENT_ROTARY) {
             view = VIEW_ZOOM;

@@ -67,6 +67,9 @@
 #define STAR_HOLD_MS    5000 // * held on a paused one: it stays there until the release or the long press
 #define SIGNAL_RISE     8    // raw steps (about dB): the floor moved 76 - 82 from one frequency to another
 #define FLOOR_WEIGHT    8    // the floor: a moving average of the steps without a signal
+// TETRA, the channel scan: a step whose signal is not SIGNAL_RISE over the floor is left after this (#798): a cell that
+// can be decoded is 10 dB over the noise. Direct mode sends one timeslot of four, 42 ms between two: longer than that
+#define TETRA_QUIET_MS 80
 
 enum { MODE_HOLD, MODE_PAUSE, MODE_STOP }; // settings.scan_mode_pause
 enum { STATE_SCANNING, STATE_SHORT_PAUSED, STATE_PAUSED, STATE_HELD }; // held: UP / DOWN paused it there
@@ -301,6 +304,35 @@ void scan_on_boot_cancel(void)
     on_boot = 0;
 }
 
+// The same for TETRA: the lowest step, up slowly. The steps kept without a cell found are other signals or a cell too
+// weak, which must not hide the next weak one; up at all: as above, the noise may have risen
+static void floor_update_tetra(scan_t *scan)
+{
+    uint16_t samples;
+    uint8_t peak = radio_scan_peak(&samples);
+
+    if (samples == 0) {
+        return;
+    }
+    if ((scan->floor == 0) || (peak < scan->floor)) {
+        scan->floor = peak;
+    } else if (peak > scan->floor) {
+        scan->floor++;
+    }
+}
+
+// Nothing on this TETRA channel. Not in the VFO scan (threshold): its sweep stops on signals only
+static bool tetra_quiet(const scan_t *scan, uint32_t now)
+{
+    uint32_t step = TIMESLOT_MS + (settings.scan_step_time * TIMESLOT_MS);
+    uint16_t samples;
+    uint8_t peak = radio_scan_peak(&samples);
+
+    return !scan->threshold && !scan->waiting && (scan->floor != 0) && (samples > 0) &&
+           ((now - scan->step_ms) >= ((step < TETRA_QUIET_MS) ? TETRA_QUIET_MS : step)) &&
+           (peak < (scan->floor + SIGNAL_RISE));
+}
+
 bool scan_tick(scan_t *scan, scan_kind_t kind)
 {
     uint32_t now = systime_get_ms();
@@ -340,11 +372,16 @@ bool scan_tick(scan_t *scan, scan_kind_t kind)
             scan->state = STATE_PAUSED;
         }
     }
-    if ((int32_t)(now - scan->due_ms) < 0) {
+    if (((int32_t)(now - scan->due_ms) < 0) &&
+        !((kind == SCAN_TETRA) && (scan->state == STATE_SCANNING) && tetra_quiet(scan, now))) {
         return false;
     }
-    if (digital && (kind != SCAN_TETRA) && (scan->state == STATE_SCANNING)) { // a cell's signal is not noise
-        floor_update(scan);
+    if (digital && (scan->state == STATE_SCANNING)) {
+        if (kind != SCAN_TETRA) {
+            floor_update(scan);
+        } else if (!scan->waiting) { // a cell's signal is not noise
+            floor_update_tetra(scan);
+        }
     }
     return true;
 }

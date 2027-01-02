@@ -218,6 +218,13 @@ void tx_target_apply(codeplug_channel_t *channel, tx_target_t *target)
         dstar_radio_set_channel(codeplug_dstar_via_repeater(channel), codeplug_dstar_repeater(channel));
         return;
     }
+    if (channel->mode == CODEPLUG_MODE_TETRA) {
+        // received only, no target shown: the group DMR filt compares a call's with (dmr_tg_filter(), #828)
+        tx_target_t selected;
+        tx_target_get(channel, &selected);
+        dmr_set_tx_id(selected.id);
+        return;
+    }
     if (channel->mode != CODEPLUG_MODE_DMR) {
         return;
     }

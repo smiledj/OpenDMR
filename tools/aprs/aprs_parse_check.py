@@ -1,5 +1,6 @@
 """The firmware's APRS parser (src/services/aprs_parse.c, built for the PC from tools/aprs/c) on packets made here
-from APRS 1.0.1: uncompressed, compressed, Mic-E (encoded here), status, message, and kinds not kept.
+from APRS 1.0.1: uncompressed, compressed, Mic-E (encoded here), status, message, and kinds not kept;
+then the messages (aprs_parse_message()), direct and in third-party packets.
 
   python tools/aprs/aprs_parse_check.py [--gcc C:/msys64/ucrt64/bin/gcc.exe]
 """
@@ -95,6 +96,24 @@ def cases():
     return out
 
 
+def message_cases():
+    gate = b'}ECHOMY>APRS,TCPIP,N1GATE*:'
+    out = []
+    for head, src, sender in ((b'', 'BG8AM-9', 'BG8AM-9'), (gate, 'N1GATE', 'ECHOMY'),
+                              (b'}9M2PJU-4>APZ,TCPIP*,qAC,T2X:', 'N1GATE', '9M2PJU-4'),
+                              (b'}ABCDEF-15>APRS:', 'N1GATE', 'ABCDEF-15')):
+        for info, want in ((b':VA3BPF-7 :ack12', '1|12|'), (b':VA3BPF-7 :rej12', '2|12|'),
+                           (b':VA3BPF-7 :ack12}AA', '1|12|'), (b':VA3BPF-7 :Path: a>b, c{34', '0|34|Path: a>b, c'),
+                           (b':VA3BPF-7 :no id\r', '0||no id')):
+            out.append((frame(src, 'APRS', head + info), '%s|VA3BPF-7|%s' % (sender, want)))
+        out.append((frame(src, 'APRS', head + b':VA3BPF-7 :PARM.Volts'), '-'))
+        out.append((frame(src, 'APRS', head + b'>status'), '-'))
+    for info in (b'}', b'}ECHOMY', b'}ECHOMY>APRS,TCPIP', b'}ECHOMY>APRS:', b'}>APRS::VA3BPF-7 :hi',
+                 b'}TOOLONG-15>APRS::VA3BPF-7 :hi', b'}EC HO>APRS::VA3BPF-7 :hi', b'}:VA3BPF-7 :a>b:hi', gate + gate + b':VA3BPF-7 :hi'):
+        out.append((frame('N1GATE', 'APRS', info), '-'))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gcc', default='C:/msys64/ucrt64/bin/gcc.exe')
@@ -116,8 +135,15 @@ def main():
                     abs(int(parts[2]) - want[2]) <= 200 and parts[3] == want[3] and parts[4] == want[4])
         ok += good
         print('%s  %s' % ('ok    ' if good else 'FAILED', line), '' if good else '(want %s)' % (want,))
-    print('%d / %d' % (ok, len(cs)))
-    sys.exit(0 if ok == len(cs) else 1)
+    ms = message_cases()
+    r = subprocess.run([exe, '-m'], input=''.join(f.hex() + '\n' for f, _ in ms).encode(), capture_output=True, check=True)
+    lines = r.stdout.decode('utf-8').splitlines()
+    for (f, want), line in zip(ms, lines):
+        ok += line == want
+        print('%s  %s' % ('ok    ' if line == want else 'FAILED', line), '' if line == want else '(want %s)' % want)
+    total = len(cs) + len(ms)
+    print('%d / %d' % (ok, total))
+    sys.exit(0 if ok == total else 1)
 
 
 if __name__ == '__main__':

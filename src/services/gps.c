@@ -73,7 +73,7 @@ static void position_moved(void);
 #define LOCATION_MOVE      100 // 1/100000 degree (about 100 m): the settings follow a move this large
 
 static StaticTask_t task_tcb;
-static StackType_t task_stack[512];
+static StackType_t task_stack[256]; // 1 KB: 380 bytes used at most
 static TaskHandle_t task = NULL;
 
 // Lines from the interrupt: written at write_line, the task reads the ones before it

@@ -456,7 +456,7 @@ static void draw_contacts(void)
             data.icon = ICONS_TALKGROUP;
             snprintf(value, sizeof(value), "%s %lu", text(TEXT_TG), (unsigned long)contact.id);
         }
-        list_view_draw_row_shown(row, &data);
+        list_view_draw_row(row, &data);
     }
     bars_draw_keys(text(TEXT_UI_OK), text(TEXT_UI_BACK));
 }

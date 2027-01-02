@@ -341,6 +341,11 @@ const char *channel_actions_confirm_text(int item)
     return text((item == A_VFO_TO_NEW) ? TEXT_NEW_CHANNEL : TEXT_OVERWRITE_QM);
 }
 
+bool channel_actions_overwrites(int item)
+{
+    return item == A_VFO_TO_CHANNEL;
+}
+
 bool channel_actions_run(int item, bool confirmed)
 {
     int number_ref = ref();

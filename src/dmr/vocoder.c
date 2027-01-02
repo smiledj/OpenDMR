@@ -149,6 +149,8 @@ void overlay_use(int which)
         overlay = OVERLAY_SSTV_TX; // the same: the SSTV sender's
     } else if (which == OVERLAY_TETRA) {
         overlay = OVERLAY_TETRA; // the same: the TETRA receiver's
+    } else if (which == OVERLAY_ACARS) {
+        overlay = OVERLAY_ACARS; // the same: the ACARS receiver's
     } else if (which == OVERLAY_YSF_VW) {
         overlay_load(__p25_ram_start, __p25_load_end, __p25_codec_bss_end, __p25_flash_start);
         overlay = OVERLAY_YSF_VW;

@@ -44,7 +44,6 @@
 #include "channel_screen.h"
 #include "sms_screen.h"
 #include "extra_options.h"
-#include "ssb_tx.h"
 #include "scan_zones.h"
 #include "codeplug_text.h"
 
@@ -310,25 +309,6 @@ static const ui_bit_t dmr_crc = {
     .inverted = true,
 };
 
-/* SSB TX: USB / LSB channels transmit (ssb_tx.h); in RAM only, off again at the next start */
-
-static void ssb_tx_format(char *buffer, size_t size)
-{
-    snprintf(buffer, size, "%s", text(ssb_tx_enabled ? TEXT_ON : TEXT_OFF));
-}
-
-static void ssb_tx_change(int direction, uint8_t modifiers)
-{
-    (void)modifiers;
-    ssb_tx_enabled = (direction > 0) ? 1 : 0;
-}
-
-static const ui_custom_t ssb_tx_item = {
-    .format = ssb_tx_format,
-    .change = ssb_tx_change,
-    .is_bool = true,
-};
-
 /* P25 trunking's voice channel hang (#498): after a followed call, on its voice channel this long (extra_options.h) */
 
 static void p25_hang_format(char *buffer, size_t size)
@@ -452,28 +432,46 @@ static const ui_custom_t scan_priority = {
     .change = scan_priority_change,
 };
 
+// DMR call alerts and radio checks answered (call_alert.c, #771)
+static void dmr_answer_format(char *buffer, size_t size)
+{
+    snprintf(buffer, size, "%s", text(extra_options_dmr_auto_answer() ? TEXT_ON : TEXT_OFF));
+}
+
+static void dmr_answer_change(int direction, uint8_t modifiers)
+{
+    (void)modifiers;
+    extra_options_set_dmr_auto_answer(direction > 0);
+}
+
+static const ui_custom_t dmr_answer = {
+    .format = dmr_answer_format,
+    .change = dmr_answer_change,
+    .is_bool = true,
+};
+
 static const ui_item_t radio_options_items[] = {
-    {TEXT_BAND_LIMITS, ICONS_COUNT, UI_ITEM_CUSTOM, &band_limits, NULL},
-    {TEXT_DMR_FILTER_TIMEOUT, ICONS_COUNT, UI_ITEM_NUMBER, &capture_timeout, NULL},
+    {TEXT_SCAN_MODE, ICONS_COUNT, UI_ITEM_CHOICE, &options_scan_mode, NULL, TEXT_SCAN},
     {TEXT_SCAN_DELAY, ICONS_COUNT, UI_ITEM_NUMBER, &options_scan_delay, NULL},
     {TEXT_SCAN_DWELL_TIME, ICONS_COUNT, UI_ITEM_CUSTOM, &scan_dwell, NULL},
-    {TEXT_SCAN_MODE, ICONS_COUNT, UI_ITEM_CHOICE, &options_scan_mode, NULL},
-    {TEXT_SCAN_ON_BOOT, ICONS_COUNT, UI_ITEM_BIT, &scan_on_boot, NULL},
     {TEXT_SCAN_ZONES, ICONS_COUNT, UI_ITEM_CUSTOM, &scan_zones_item, NULL},
     {TEXT_SCAN_PRIORITY, ICONS_COUNT, UI_ITEM_CUSTOM, &scan_priority, NULL},
-    {TEXT_BOOT_SCREEN, ICONS_COUNT, UI_ITEM_BIT, &boot_screen, NULL},
-    {TEXT_SQUELCH_VHF, ICONS_COUNT, UI_ITEM_CUSTOM, &squelch_vhf, NULL},
+    {TEXT_SCAN_ON_BOOT, ICONS_COUNT, UI_ITEM_BIT, &scan_on_boot, NULL},
+    {TEXT_SQUELCH_VHF, ICONS_COUNT, UI_ITEM_CUSTOM, &squelch_vhf, NULL, TEXT_SQUELCH},
     {TEXT_SQUELCH_220, ICONS_COUNT, UI_ITEM_CUSTOM, &squelch_220, NULL},
     {TEXT_SQUELCH_UHF, ICONS_COUNT, UI_ITEM_CUSTOM, &squelch_uhf, NULL},
-    {TEXT_PTT_TOGGLE, ICONS_COUNT, UI_ITEM_BIT, &ptt_toggle, NULL},
-    {TEXT_PRIVATE_CALL_HANDLING, ICONS_COUNT, UI_ITEM_CHOICE, &private_calls, NULL},
-    {TEXT_DEFAULT_POWER, ICONS_COUNT, UI_ITEM_CUSTOM, &default_power, NULL},
+    {TEXT_DEFAULT_POWER, ICONS_COUNT, UI_ITEM_CUSTOM, &default_power, NULL, TEXT_GROUP_TRANSMIT},
     {TEXT_POWER_TO_ALL, ICONS_COUNT, UI_ITEM_CUSTOM, &power_to_all, NULL},
     {TEXT_USER_POWER, ICONS_COUNT, UI_ITEM_CUSTOM, &user_power, NULL},
+    {TEXT_PTT_TOGGLE, ICONS_COUNT, UI_ITEM_BIT, &ptt_toggle, NULL},
+    {TEXT_BAND_LIMITS, ICONS_COUNT, UI_ITEM_CUSTOM, &band_limits, NULL},
+    {TEXT_PRIVATE_CALL_HANDLING, ICONS_COUNT, UI_ITEM_CHOICE, &private_calls, NULL, TEXT_GROUP_DIGITAL},
+    {TEXT_DMR_FILTER_TIMEOUT, ICONS_COUNT, UI_ITEM_NUMBER, &capture_timeout, NULL},
     {TEXT_DMR_CRC, ICONS_COUNT, UI_ITEM_BIT, &dmr_crc, NULL},
+    {TEXT_DMR_AUTO_ANSWER, ICONS_COUNT, UI_ITEM_CUSTOM, &dmr_answer, NULL},
     {TEXT_SMS_FORMAT, ICONS_COUNT, UI_ITEM_CUSTOM, &sms_format_item, NULL},
     {TEXT_P25_HANG, ICONS_COUNT, UI_ITEM_CUSTOM, &p25_hang, NULL},
-    {TEXT_SSB_TX, ICONS_COUNT, UI_ITEM_CUSTOM, &ssb_tx_item, NULL},
+    {TEXT_BOOT_SCREEN, ICONS_COUNT, UI_ITEM_BIT, &boot_screen, NULL, TEXT_GROUP_OTHER},
 };
 
 const ui_list_t radio_options = {

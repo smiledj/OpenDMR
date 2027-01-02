@@ -29,7 +29,7 @@
 /*
  * OpenDMR, screen: the mode identification (#573, ident_screen.h). The VFO in use received as a DMR channel marked
  * CODEPLUG_IDENTIFY, receive only: radio_rx.c runs the identification receiver (ident_radio.c) instead of DMR's, the
- * demodulators of all the digital modes on the same recording. Shown: the frequency, the mode found and what it
+ * demodulators of all the digital modes on the same recording, and in turn TETRA's receiver, which needs its own. Shown: the frequency, the mode found and what it
  * carries (DMR's colour code and timeslot, P25's NAC, NXDN's RAN, YSF's DG-ID, M17's CAN; encrypted), or "no digital
  * signal" while nothing is found. Green: the VFO set to it; back: the VFO as before.
  */
@@ -46,9 +46,11 @@
 #include "dual_watch.h"
 #include "sound.h"
 #include "ident_radio.h"
+#include "tetra_radio.h"
 #include "ident_screen.h"
 
 #define POLL_MS       100
+#define TURN_MS       1500 // the demodulators of the other modes and TETRA's receiver in turn, until one finds its mode
 #define NOTHING_MS    3000 // nothing found by then: "no digital signal" (still looking)
 #define RX_ONLY       0x04 // codeplug_channel_t flag4
 #define FLAG2_TS2     0x40
@@ -59,6 +61,7 @@ static struct {
     codeplug_channel_t channel; // the VFO received as DMR, marked to identify, receive only
     ident_result_t found;
     uint32_t started;
+    uint32_t turn_since;
 } id;
 
 void ident_screen_open(void)
@@ -82,6 +85,7 @@ static void enter(void *arg)
         id.channel.not_in_codeplug_flag |= CODEPLUG_IDENTIFY;
         memset(&id.found, 0, sizeof(id.found));
         id.started = systime_get_ms();
+        id.turn_since = id.started;
     }
     ui_timer_start(POLL_MS);
 }
@@ -94,6 +98,21 @@ static void leave(void)
 static const codeplug_channel_t *channel(void)
 {
     return &id.channel;
+}
+
+bool ident_tetra_result(ident_result_t *out)
+{
+    tetra_result_t cell;
+
+    memset(out, 0, sizeof(*out));
+    if (!tetra_radio_cell(&cell)) {
+        return false;
+    }
+    out->mode = IDENT_TETRA;
+    out->value = cell.cell.dmo ? -1 : (int16_t)cell.cell.mcc;
+    out->mnc = cell.cell.dmo ? 0 : cell.cell.mnc;
+    out->seq = 1;
+    return true;
 }
 
 const char *ident_screen_mode_name(int mode)
@@ -113,6 +132,8 @@ const char *ident_screen_mode_name(int mode)
             return "D-STAR";
         case IDENT_M17:
             return "M17";
+        case IDENT_TETRA:
+            return "TETRA";
         default:
             return NULL;
     }
@@ -153,6 +174,9 @@ void ident_screen_set_mode(codeplug_channel_t *v, const ident_result_t *f)
             v->mode = CODEPLUG_MODE_M17;
             codeplug_set_m17_can(v, (uint8_t)((f->value >= 0) ? f->value : codeplug_m17_can(v)));
             break;
+        case IDENT_TETRA:
+            v->mode = CODEPLUG_MODE_TETRA;
+            break;
         case IDENT_ANALOG:
             if (!codeplug_mode_is_analog(v->mode)) { // an AM VFO stays AM
                 v->mode = CODEPLUG_MODE_FM;
@@ -186,7 +210,23 @@ static bool handle(const ui_event_t *ev)
     if (ev->type == UI_EVENT_TIMER) {
         ident_result_t r;
 
-        ident_radio_result(&r);
+        if (id.channel.mode == CODEPLUG_MODE_TETRA) {
+            if (!ident_tetra_result(&r)) {
+                r = id.found; // the cell found before, kept when its signal ends (as ident_radio.c's)
+            }
+        } else {
+            ident_radio_result(&r);
+        }
+        if ((r.mode == IDENT_NONE) && (id.found.mode == IDENT_NONE) &&
+            ((systime_get_ms() - id.turn_since) >= TURN_MS)) {
+            bool tetra = id.channel.mode != CODEPLUG_MODE_TETRA;
+
+            id.channel.mode = tetra ? CODEPLUG_MODE_TETRA : CODEPLUG_MODE_DMR;
+            id.channel.not_in_codeplug_flag =
+                (uint8_t)(tetra ? (id.channel.not_in_codeplug_flag & ~CODEPLUG_IDENTIFY)
+                                : (id.channel.not_in_codeplug_flag | CODEPLUG_IDENTIFY));
+            id.turn_since = systime_get_ms();
+        }
         bool changed = (r.seq != id.found.seq) || (r.mode != id.found.mode);
         uint32_t waited = systime_get_ms() - id.started;
 
@@ -269,6 +309,14 @@ int ident_screen_draw_values(int index, const ident_result_t *f)
             if (f->value >= 0) {
                 snprintf(value, sizeof(value), "%d", f->value);
                 row(next++, "CAN", value);
+            }
+            break;
+        case IDENT_TETRA:
+            if (f->value >= 0) {
+                snprintf(value, sizeof(value), "%d-%u", f->value, f->mnc);
+                row(next++, "MCC-MNC", value);
+            } else {
+                row(next++, "DMO", text(TEXT_YES));
             }
             break;
         default:

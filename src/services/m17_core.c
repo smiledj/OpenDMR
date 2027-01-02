@@ -366,7 +366,9 @@ static m17_rx_event_t frame(m17_rx *r)
     memcpy(r->stream, data + 2, M17_STREAM_BYTES);
     uint8_t had = r->lich_got;
     lich(r);
-    if ((r->lich_got == 0x3F) && (had != 0x3F) && (crc16(&CRC16_M17, r->lich_lsf, M17_LSF_BYTES) == 0)) {
+    // looked at after every chunk, the last six: the LSF changes during a call (its META), at any chunk for a late entry
+    if ((r->lich_got == 0x3F) && ((had != 0x3F) || (memcmp(r->lsf, r->lich_lsf, M17_LSF_BYTES) != 0)) &&
+        (crc16(&CRC16_M17, r->lich_lsf, M17_LSF_BYTES) == 0)) {
         memcpy(r->lsf, r->lich_lsf, M17_LSF_BYTES);
         r->lsf_valid = true;
     }
@@ -484,6 +486,15 @@ void m17_address(const uint8_t addr[6], char out[10])
 bool m17_lsf_voice(const uint8_t lsf[M17_LSF_BYTES])
 {
     return ((lsf[12] >> 4) != 0x0F) && ((lsf[13] & 0x1F) == 0x05); // stream, voice (3200), not encrypted
+}
+
+bool m17_lsf_originator(const uint8_t lsf[M17_LSF_BYTES], char out[10])
+{
+    if (m17_lsf_packet(lsf) || ((lsf[13] & 0x78) != 0x40)) { // not encrypted, META type 2: extended callsign data
+        return false;
+    }
+    m17_address(lsf + 14, out); // callsign field 1
+    return (out[0] != '\0') && (out[0] != '#');
 }
 
 bool m17_lsf_packet(const uint8_t lsf[M17_LSF_BYTES])

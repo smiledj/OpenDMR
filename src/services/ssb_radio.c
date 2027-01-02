@@ -28,13 +28,18 @@
 
 /*
  * OpenDMR, service: USB / LSB received through the CPU (ssb_radio.h). The product detector of the FD6818 can't tell
- * the sidebands apart (both fold into its audio); with its oscillator 3 kHz beside the carrier the wanted sideband
- * lands at 300 - 2700 Hz upside down and the other above 3 kHz. Here: the DC blocked, the analytic signal of
- * 300 - 2700 Hz (ssb_tx.c's complex FIR), times e^(-j 2 pi 3000 n / 8000) (3/8 of a turn a sample: a table of 8),
- * the real part: the audio the right way up, the far side gone. Then an AGC and the voice playback.
+ * the two sides of its oscillator apart: both fold into its audio, and no filter after it parts them. With the
+ * oscillator 3 kHz beside the carrier (before 2027-01-02) a station 3.3 - 5.7 kHz beside came in as loud as the one
+ * tuned to (HackRF). So the oscillator is 10 kHz beside, the chip's filters at their widest: the sideband lands at 7.3
+ * - 9.7 kHz upside down, everything up to 17 kHz beside somewhere else, and what folds onto it is 17.3 - 19.7 kHz
+ * away. The recording (38.4 kHz) becomes a complex signal at 8 kHz, 0 at the carrier but for a quarter turn a sample
+ * (p25_phy.c AFREC_8K_IQ; 10 kHz at 8 kHz is 1 1/4 turns), then ssb_tx.c's complex FIR takes 300 - 2700 Hz, the real
+ * part is the audio. Other ways tried: the chip's other audio outputs and IFs (all fold), its I and Q taken in turns
+ * as the BT-9000 does (the turns have to be within some us, and FreeRTOS keeps the interrupts off for up to 58). Then
+ * an AGC and the voice playback.
  *
  * The gain in two parts. The RF gain (the FD6818's AGC fixed, its gains set from here in steps): the recording clips at
- * about 9900, so a half (32 ms) peaking over rf_high takes a step down (two when it clipped); a step up only when the
+ * about 8500, so a half (32 ms) peaking over rf_high takes a step down (two when it clipped); a step up only when the
  * recording, a step louder, would still stay under rf_up and has for rf_hang halves (the pauses of the voice keep the
  * gain, as a receiver's SSB AGC does: the FD6818's own AGC came back up in every pause, the noise with it). Its steps
  * measured (RF_GAIN); the recording's own noise (about rf_floor at the peaks) doesn't change with them. The change
@@ -43,8 +48,14 @@
  * a miss is a moment quieter, not a burst), and the next decision looks only at the samples after that. Then the
  * audio AGC (hang) to the playback level.
  *
+ * The audio AGC has two envelopes: a quick one, up within a few samples and down in 40 ms, and a slow one that follows
+ * it (up in 64 ms, held for a second once it rose for 50 ms, then down in 1 s). The gain goes by the larger, so a click
+ * is over with the quick one and the pauses of a voice keep the gain. The sound waits 2.4 ms: the gain is down before a
+ * word comes. Both in 1/4096: as integers an envelope under 8192 never fell, and after a strong station a weak one
+ * stayed 25 dB down.
+ *
  * The delay: the recording read every 1 ms as it comes (38.4 kHz resampled to 8 kHz by the 1 ms tick, p25_phy.c
- * AFREC_8K: about 3.7 ms late), the playback in frames of
+ * AFREC_8K_IQ: about 3.4 ms late), the playback in frames of
  * 4 ms (not the decoders' 20 ms: a sample waits for its frame to fill). The playback never ends here (no squelch):
  * what queued while the speaker started would stay queued for good, the recording and the playback running at the
  * same rate (measured 2026-12-05); a frame finding queue_max samples queued is dropped (at the start only, then none).
@@ -63,13 +74,15 @@
 #include "ssb_radio.h"
 
 #define OVERLAY_BSS   __attribute__((section(".ssbr_bss"))) // after the vocoder's RAM (ckcpu.ld), not zeroed
-#define OFFSET        300   // 10 Hz units: the oscillator 3 kHz beside the carrier
+#define OFFSET        1000  // 10 Hz units: the oscillator 10 kHz beside the carrier
 #define FRAME         32    // samples a playback frame: 4 ms
 #define PCM_FRAMES    40    // 160 ms of audio
-#define HP_POLE       32604 // the DC blocker, 0.995
-#define AGC_MIN_ENV   64
+#define ENV_ONE       12    // the envelopes' fraction bits
+#define AGC_MIN_ENV   (64 << ENV_ONE)
+#define AHEAD         19    // samples the sound waits for its gain: 2.4 ms
+#define HOLD_FROM     400   // samples (50 ms) the slow envelope rises on end before it is held
 #define RF_STEPS      14
-#define RF_CLIPPED    9000
+#define RF_CLIPPED    8000
 #define HALF          256 // samples: the RF gain decided once every 32 ms
 
 // The RF gain's steps, least to most: the FD6818's gains (trx_rf_gain(): the PGA down first, then the mixer, the LNA,
@@ -83,7 +96,7 @@ static const uint16_t RF_GAIN[RF_STEPS] = {23, 31, 50, 86, 145, 252, 503, 1100, 
 volatile uint8_t ssb_radio_soft = 1;
 volatile uint8_t ssb_radio_rf_fix = 0xFF;
 volatile uint16_t ssb_radio_rf_high = 7000;
-volatile uint16_t ssb_radio_rf_up = 2500;
+volatile uint16_t ssb_radio_rf_up = 3500;
 volatile uint16_t ssb_radio_rf_hang = 94;   // halves: 3 s
 volatile uint16_t ssb_radio_rf_space = 5;   // halves between steps up: 160 ms
 volatile uint16_t ssb_radio_rf_floor = 250;
@@ -94,7 +107,7 @@ volatile uint32_t ssb_radio_rf_debug[4];
 volatile uint16_t ssb_radio_agc_max = 32 * 256;
 volatile uint16_t ssb_radio_agc_target = 12000;
 volatile uint16_t ssb_radio_agc_hang = 8000;   // 1 s
-volatile uint8_t ssb_radio_agc_attack = 5;     // 1/32 a sample: about 4 ms
+volatile uint8_t ssb_radio_agc_attack = 9;     // the slow envelope, 1/512 a sample: 64 ms
 volatile uint8_t ssb_radio_agc_release = 13;   // 1/8192 a sample: about 1 s
 volatile uint16_t ssb_radio_queue_max = 64; // samples: 8 ms
 volatile uint32_t ssb_radio_stats[4];
@@ -103,21 +116,20 @@ volatile uint32_t ssb_radio_tap_left;
 int16_t ssb_radio_tap_in[SSB_RADIO_TAP] __attribute__((section(".ssbr_tap_bss"))); // freq_cal.c shares it (ckcpu.ld)
 int16_t ssb_radio_tap_out[SSB_RADIO_TAP] OVERLAY_BSS;
 
-// e^(-j 2 pi 3 n / 8), Q15: the real part of z times it is re cos + im sin
-static const int16_t NCO_COS[8] = {32767, -23170, 0, 23170, -32767, 23170, 0, -23170};
-static const int16_t NCO_SIN[8] = {0, 23170, -32767, 23170, 0, -23170, 32767, -23170};
-
 static uint32_t rx_freq_set; // ssb_radio_start(), ssb_radio_retune()
 static bool lsb_set;
 
 static int16_t pcm[PCM_FRAMES * FRAME] OVERLAY_BSS;
 static struct {
-    int16_t line[2 * SSB_FIR_TAPS]; // twice: line[at + k] is the sample k before the last
+    int16_t line_re[2 * SSB_FIR_TAPS]; // twice: line_re[at + k] is the sample k before the last
+    int16_t line_im[2 * SSB_FIR_TAPS];
     uint8_t at;
-    uint8_t nco;
-    int32_t hp_in;
-    int32_t hp_out;
-    int32_t env;    // the output's peak (before the gain), held, then falling slowly
+    uint8_t turn;   // quarters
+    int32_t quick;  // the sound's two envelopes (before the gain)
+    int32_t env;
+    uint16_t rising; // samples env rises on end
+    int32_t ahead[AHEAD];
+    uint8_t ahead_at;
     uint16_t hang;  // samples left the gain is held
     int16_t *frame; // the playback frame being filled
     uint16_t fill;
@@ -125,7 +137,6 @@ static struct {
     uint8_t rf_from;     // the step before the last change, until the samples show it
     uint16_t rf_hang;    // halves before a step up
     int32_t rf_apply;    // samples until the last change shows in the recording (-1: none waiting)
-    int32_t peak;        // the recording's peak in this half (HALF samples: the RF gain decided once a half)
     uint16_t half_n;     // samples of this half so far (the reads come in parts of a half)
 } st OVERLAY_BSS;
 
@@ -205,56 +216,85 @@ static void rx_init(void)
     voice_play_prepare(); // the speaker on: SSB has no squelch here
 }
 
+static int32_t scaled(int32_t v)
+{
+    return (int32_t)(((int64_t)v * RF_GAIN[st.rf]) / RF_GAIN[st.rf_from]);
+}
+
+// x: pairs (re, im)
 static void samples(int16_t *x, int n)
 {
-    for (int i = 0; i < n; i++) {
-        int32_t in = x[i];
-        if (st.rf_apply >= 0 && st.rf_apply-- == 0) { // the RF step in the samples from here: the envelope with it
-            st.env = (int32_t)(((int64_t)st.env * RF_GAIN[st.rf]) / RF_GAIN[st.rf_from]);
-            st.peak = 0; // the half's peak from here: the new gain's
+    for (int i = 0; i < (n - 1); i += 2) {
+        if (st.rf_apply >= 0 && st.rf_apply-- == 0) { // the RF step in the samples from here: all before it with it
+            st.env = scaled(st.env);
+            st.quick = scaled(st.quick);
+            for (int k = 0; k < AHEAD; k++) {
+                st.ahead[k] = scaled(st.ahead[k]);
+            }
+            afrec_peak = 0; // the half's peak from here: the new gain's
             if (ssb_radio_tap_left) {
                 ssb_radio_rf_debug[1] = SSB_RADIO_TAP - ssb_radio_tap_left;
             }
         }
-        int32_t size_in = (in < 0) ? -in : in;
-        if (size_in > st.peak) {
-            st.peak = size_in;
+        int32_t zr = x[i] >> 1;
+        int32_t zi = x[i + 1] >> 1;
+        int32_t in = zr;
+        if (st.turn & 1) { // times j
+            int32_t t = zr;
+            zr = -zi;
+            zi = t;
         }
-        int32_t hp = in - st.hp_in + ((st.hp_out * HP_POLE) >> 15);
-        hp = (hp > 32767) ? 32767 : ((hp < -32768) ? -32768 : hp);
-        st.hp_in = in;
-        st.hp_out = hp;
+        if (st.turn & 2) {
+            zr = -zr;
+            zi = -zi;
+        }
+        st.turn = (uint8_t)((st.turn + 1) & 3);
 
         st.at = (uint8_t)((st.at == 0) ? (SSB_FIR_TAPS - 1) : (st.at - 1));
-        st.line[st.at] = st.line[st.at + SSB_FIR_TAPS] = (int16_t)(hp >> 1);
-        const int16_t *line = &st.line[st.at];
-        int32_t re = 0;
-        int32_t im = 0;
+        st.line_re[st.at] = st.line_re[st.at + SSB_FIR_TAPS] = (int16_t)zr;
+        st.line_im[st.at] = st.line_im[st.at + SSB_FIR_TAPS] = (int16_t)zi;
+        const int16_t *line_re = &st.line_re[st.at];
+        const int16_t *line_im = &st.line_im[st.at];
+        int32_t sum_re = 0;
+        int32_t sum_im = 0;
         for (int k = 0; k < SSB_FIR_TAPS; k++) {
-            re += ssb_fir_re[k] * line[k];
-            im += ssb_fir_im[k] * line[k];
+            sum_re += ssb_fir_re[k] * line_re[k];
+            sum_im += ssb_fir_im[k] * line_im[k];
         }
-        re >>= 14;
-        im >>= 14;
-        int32_t y = (re * NCO_COS[st.nco] + im * NCO_SIN[st.nco]) >> 15;
-        st.nco = (uint8_t)((st.nco + 1) & 7);
+        int32_t y = (sum_re >> 14) - (sum_im >> 14);
 
-        int32_t size = (y < 0) ? -y : y;
-        if (size > st.env) { // a peak: followed quickly, then held
-            st.env += (size - st.env) >> ssb_radio_agc_attack;
-            st.hang = ssb_radio_agc_hang;
-        } else if (st.hang) {
-            st.hang--;
+        int32_t size = ((y < 0) ? -y : y) << ENV_ONE;
+        if (size > st.quick) {
+            st.quick += ((size - st.quick) >> 4) * 3;
         } else {
-            st.env -= st.env >> ssb_radio_agc_release;
+            st.quick -= (st.quick >> 12) * 13; // 1/315
+        }
+        if (st.quick > st.env) {
+            st.env += (st.quick - st.env) >> ssb_radio_agc_attack;
+            if (st.rising < HOLD_FROM) {
+                st.rising++;
+            } else {
+                st.hang = ssb_radio_agc_hang;
+            }
+        } else {
+            st.rising = 0;
+            if (st.hang) {
+                st.hang--;
+            } else {
+                st.env -= st.env >> ssb_radio_agc_release;
+            }
         }
         if (st.env < AGC_MIN_ENV) {
             st.env = AGC_MIN_ENV;
         }
-        int32_t gain = ((int32_t)ssb_radio_agc_target * 256) / st.env;
+        int32_t gain = ((int32_t)ssb_radio_agc_target * 256) / (((st.quick > st.env) ? st.quick : st.env) >> ENV_ONE);
         if (gain > (int32_t)ssb_radio_agc_max) {
             gain = ssb_radio_agc_max;
         }
+        int32_t now = st.ahead[st.ahead_at];
+        st.ahead[st.ahead_at] = y;
+        st.ahead_at = (uint8_t)((st.ahead_at + 1) % AHEAD);
+        y = now;
         int32_t out = (y * gain) >> 8;
         out = (out > 32767) ? 32767 : ((out < -32768) ? -32768 : out);
 
@@ -283,9 +323,10 @@ static void samples(int16_t *x, int n)
         }
         ssb_radio_stats[3] = (uint32_t)gain;
         if (++st.half_n == HALF) { // a half's worth: its peak decides the RF gain for the next ones
-            rf_control(st.peak);
-            ssb_radio_rf_debug[3] = ((uint32_t)st.rf << 16) | (uint32_t)st.peak;
-            st.peak = 0;
+            uint16_t peak = afrec_peak;
+            afrec_peak = 0;
+            rf_control(peak);
+            ssb_radio_rf_debug[3] = ((uint32_t)st.rf << 16) | peak;
             st.half_n = 0;
         }
     }
@@ -310,7 +351,7 @@ static const afrx_ops_t ops = {
     .play = &play_cfg,
     .rx_init = rx_init,
     .samples = samples,
-    .rate = AFREC_8K, // the recording resampled to 8 kHz (p25_phy.c)
+    .rate = AFREC_8K_IQ, // pairs at 8 kHz (p25_phy.c)
     .ring = rec_ring,
     .ring_n = REC_RING,
     .stats = {

@@ -93,6 +93,7 @@ int sms_units_max(int mode);
 // to the callsign call, "" for all; APRS: to the callsign call, sent again every 30 s until acknowledged, 5 times at
 // most); false: no such channel, empty, too long, no callsign (APRS), or the last still going
 bool sms_send(uint32_t dst, bool group, const char *call, const char *text);
+void sms_end_retries(void);       // APRS: the message still sent again ends (a satellite's pass is over)
 int sms_sending_state(void);      // the last sent: SMS_SENDING .. SMS_FAILED
 uint8_t sms_dmr_format(void);     // the DMR format sent (the options), DMR_SMS_xxx
 void sms_set_dmr_format(uint8_t format);

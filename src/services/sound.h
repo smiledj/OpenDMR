@@ -39,10 +39,10 @@ extern const int16_t SOUND_KEY_LONG[];
 extern const int16_t SOUND_KEY_FIRST_ITEM[];
 extern const int16_t SOUND_ACK[];
 extern const int16_t SOUND_SMS[]; // a text message came
+extern const int16_t SOUND_CALL_ALERT[]; // a DMR call alert: rings twice
 extern const int16_t SOUND_NACK[];
 extern const int16_t SOUND_ERROR[];
 extern const int16_t SOUND_TX_TIMEOUT[];
-extern const int16_t SOUND_TOT_WARN[];
 extern const int16_t SOUND_LOW_BATTERY[];
 extern const int16_t SOUND_RX_BEGIN[];
 extern const int16_t SOUND_RX_END[];
@@ -69,7 +69,8 @@ enum {
     SOUND_TX_TONE_RISING,
     SOUND_TX_TONE_FALLING,
     SOUND_TX_TONE_MORSE_K,
-    SOUND_TX_TONE_PATTERNS
+    SOUND_TX_TONE_PATTERNS,
+    SOUND_TX_TONE_CUSTOM = SOUND_TX_TONE_PATTERNS, // local_start only: the user's talk permit tone (#855)
 };
 
 #define SOUND_TX_TONE_LEVEL_MAX 10 // air_level 1 .. 10
@@ -86,13 +87,14 @@ enum {
     SOUND_TAIL_OFF,
     SOUND_TAIL_PHASE, // CTCSS shifted 240 degrees (DCS: 134.4 Hz)
     SOUND_TAIL_55HZ,  // CTCSS to 55 Hz (DCS: 134.4 Hz)
+    SOUND_TAIL_PHASE_180, // CTCSS shifted 180 degrees (DCS: 134.4 Hz): many repeaters and other makes (#863)
     SOUND_TAILS
 };
 
 typedef struct {
     uint8_t air_start; // SOUND_TX_TONE_x
     uint8_t air_end;
-    uint8_t local_start;
+    uint8_t local_start; // or SOUND_TX_TONE_CUSTOM
     uint8_t local_end;
     uint8_t air_level;    // 1 .. SOUND_TX_TONE_LEVEL_MAX
     uint8_t local_volume; // as settings.beep_volume_divider
@@ -103,6 +105,7 @@ typedef struct {
 extern sound_tx_tones_t sound_tx_tones;
 
 const int16_t *sound_tx_tone(uint8_t pattern); // NULL: off
+const int16_t *sound_local_start_tone(void);   // of FM's local start; NULL: off, or custom and none set in the CPS
 void sound_tx_tones_changed(void);             // sound_tx_tones changed: sound_tx_tones_save() writes them
 void sound_tx_tones_save(void);                // when changed
 

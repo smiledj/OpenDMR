@@ -3,7 +3,10 @@ frame a line: M17LSF / M17STREAM / M17EOT and 48 bytes in hex; the modem sends i
 from the source callsign, voice, not encrypted), a stream frame for every two Codec 2 frames, the last with the end
 bit, the EoT. From the M17 specification, as src/services/m17_core.c receives it.
 
-  python m17/py/m17_frames.py in.c2 out.txt [--src VA3BPF]
+  python m17/py/m17_frames.py in.c2 out.txt [--src VA3BPF] [--speaker BG8AM]
+
+--speaker: as a hotspot (MMDVMHost) sends a call from the network: --src is the hotspot, the speaker's callsign in the
+META (extended callsign data) of 6 stream frames of every 48, the first time from frame 42 on.
 """
 import argparse
 from pathlib import Path
@@ -65,18 +68,27 @@ def lich(lsf, index):
     return bits(out)
 
 
+def address(callsign):
+    return sum(ALPHABET.index(ch) * 40 ** i for i, ch in enumerate(callsign.upper())).to_bytes(6, "big")
+
+
+def make_lsf(src, speaker=None):
+    lsf = b"\xff" * 6 + address(src) + (b"\x00\x45" + address(speaker) + bytes(8) if speaker else b"\x00\x05" + bytes(14))
+    return lsf + crc16(lsf).to_bytes(2, "big")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("input", type=Path)
     ap.add_argument("output", type=Path)
     ap.add_argument("--src", default="VA3BPF")
+    ap.add_argument("--speaker")
     args = ap.parse_args()
     assert len(RANDOMIZER) == 46
     c2 = args.input.read_bytes()
     frames = len(c2) // 16
-    source = sum(ALPHABET.index(ch) * 40 ** i for i, ch in enumerate(args.src.upper()))
-    lsf = b"\xff" * 6 + source.to_bytes(6, "big") + b"\x00\x05" + bytes(14)
-    lsf += crc16(lsf).to_bytes(2, "big")
+    lsf = make_lsf(args.src)
+    with_speaker = make_lsf(args.src, args.speaker) if args.speaker else lsf
     with args.output.open("w", encoding="ascii", newline="\n") as f:
         def emit(kind, data):
             print(kind, len(data), data.hex(), file=f)
@@ -84,7 +96,7 @@ def main():
         for n in range(frames):
             last = 0x8000 if n == frames - 1 else 0
             data = ((n & 0x7FFF) | last).to_bytes(2, "big") + c2[16 * n:16 * n + 16]
-            emit("M17STREAM", frame(bytes.fromhex("ff5d"), lich(lsf, n % 6) + conv(bits(data), P2)))
+            emit("M17STREAM", frame(bytes.fromhex("ff5d"), lich(with_speaker if n % 48 >= 42 else lsf, n % 6) + conv(bits(data), P2)))
         emit("M17EOT", bytes.fromhex("555d") * 24)
     print("%s: %d stream frames, %.1f s" % (args.output, frames, frames * 0.04))
 

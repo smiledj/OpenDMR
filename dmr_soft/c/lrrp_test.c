@@ -90,8 +90,8 @@ int main(void) {
 
   // 1. OpenDMR's own APRS over DMR report: 34.6037 S 58.3816 W, 10 knots, 271
   // degrees
-  check(aprs_dmr_build_position(-346037000, -583816000, 10, 271, 222999,
-                                2141234, &tx),
+  check(aprs_dmr_build_position(-346037000, -583816000, 10, 271,
+                                APRS_DMR_HEIGHT_UNKNOWN, 222999, 2141234, &tx),
         "aprs_dmr report built");
   n = packet_data(&tx, head, data);
   {
@@ -115,6 +115,40 @@ int main(void) {
         "271 degrees, sent in 2 degree steps");
   check((r.request_id_length == 4) && (r.request_id[3] == 1),
         "request ID 00000001");
+  check(!(r.has & LRRP_HAS_ALTITUDE), "no height when there is none");
+
+  // 1b. the same with a height. 187 m, 2500 m and -300 m were read right by
+  // BrandMeister on 2026-12-28 (/A=000613, 008202, -00984), written as here
+  {
+    static const int16_t heights[] = {0,   1,    63,    64,   187,   2500,
+                                      8191, 8192, 32767, -1, -20, -64, -300,
+                                      -8192};
+    for (unsigned i = 0; i < sizeof(heights) / sizeof(heights[0]); i++) {
+      char what[32];
+      bool built = aprs_dmr_build_position(436532000, -793832000, 10, 90,
+                                           heights[i], 222999, 2141234, &tx);
+      n = packet_data(&tx, head, data);
+      dmr_data_rx_t p = {.dpf = head[0] & 0x0F,
+                         .sap = head[1] >> 4,
+                         .dst = 222999,
+                         .src = 2141234,
+                         .data = data,
+                         .length = n};
+      snprintf(what, sizeof(what), "height %d m", heights[i]);
+      check(built && lrrp_decode_packet(&p, &r) &&
+                (r.has & LRRP_HAS_ALTITUDE) && (r.altitude_m == heights[i]) &&
+                (r.radius_m == 10) && (r.direction == 90) &&
+                (r.speed_mps128 == 658),
+            what);
+      if (heights[i] == 187) {
+        uint8_t want[8];
+        int m = unhex("0a 00 81 3b 00 0a 00 6c", want);
+        int at = 28 + 2 + 6 + 9; // IP + UDP, the document's head, the request
+                                 // ID, the token and the coordinates
+        check(memcmp(&data[at], want, (size_t)m) == 0, "187 m as sent");
+      }
+    }
+  }
 
   // 2. a triggered report: request ID, info time 2026-12-04 10:20:30, point
   // 2D 38.3452 N 0.4810 W, 270 degrees,

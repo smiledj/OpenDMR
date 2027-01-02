@@ -27,8 +27,8 @@
  */
 
 // The SSTV receiver (#662): the decoder (sstv_demod.c) on the APRS receiver's recording (aprs_radio.c: FM through
-// the baseband at 8 kHz), each image's frames into the flash's received slot (sstv_store.h) by a task of its own, as they
-// come. On while asked (sstv_rx_want()): the APRS receiver then runs on any FM channel (radio_aprs_receive()).
+// the baseband at 8 kHz), each image's frames into the flash (sstv_store.h: a new image each) by a task of its own, as
+// they come. On while asked (sstv_rx_want()): the APRS receiver then runs on any FM channel (radio_aprs_receive()).
 #ifndef SSTV_RX_H
 #define SSTV_RX_H
 
@@ -51,7 +51,9 @@ typedef struct {
     uint16_t stored;     // frames in the flash so far
     uint8_t sync;        // the last syncs found, %
     int16_t offset;      // the tone's offset, Hz
+    uint32_t base;       // the image's address in the flash (sstv_store.h); 0: not begun there yet
     uint32_t images;     // images begun since the start (a new one: the screen starts over)
+    uint32_t ended;      // images whose end is in the flash too (the list of them has changed)
     uint32_t dropped;    // frames lost (the flash behind)
 } sstv_rx_status_t;
 

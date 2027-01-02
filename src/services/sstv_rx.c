@@ -29,8 +29,8 @@
 /*
  * OpenDMR, service: the SSTV receiver (#662), sstv_rx.h. The decoder and a ring of what it gives (an image's start,
  * its frames' records, its end) in the APRS receiver's overlay RAM; the decoder puts into the ring (the receiver's task
- * never waits for the flash: a full ring drops the frame), the writer task takes from it into the flash's received slot
- * (sstv_store.c: its sectors erased ahead), each record programmed from the ring itself. The ring holds 5 s of
+ * never waits for the flash: a full ring drops the frame), the writer task takes from it into the flash (sstv_store.c:
+ * its sectors erased ahead), each record programmed from the ring itself. The ring holds 5 s of
  * Robot 36, more of the slower modes: an erase (up to 0.4 s) never loses a frame. Stopping, the writer gets the ring's
  * rest first (at most STOP_WAIT_MS): the overlay RAM is another's after.
  */
@@ -114,6 +114,7 @@ static void on_start(void *ctx, sstv_mode mode, int16_t offset)
     status.frames = (uint16_t)sstv_frames(sstv_mode_get(mode));
     status.decoded = 0;
     status.stored = 0;
+    status.base = 0;
     status.offset = offset;
     status.state = SSTV_RX_RECEIVING;
     status.images++;
@@ -151,8 +152,10 @@ static void writer_task(void *arg)
             const entry_head *h = (const entry_head *)&ring[tail & (RING - 8)];
             switch (h->kind) {
             case ENTRY_BEGIN:
-                open = sstv_store_begin(&w, SSTV_SLOT_RX, (sstv_mode)h->value, datetime_now(), radio_rx_frequency(),
+                open = sstv_store_begin(&w, (sstv_mode)h->value, datetime_now(), radio_rx_frequency(),
                                         (int16_t)h->frame);
+                status.stored = 0; // the frames of the one before may have been stored since its start
+                status.base = open ? w.base : 0;
                 break;
             case ENTRY_FRAME:
                 if (open && sstv_store_put(&w, h->frame, (const uint8_t *)(h + 1))) {
@@ -164,6 +167,7 @@ static void writer_task(void *arg)
                     (void)sstv_store_end(&w, h->value);
                 }
                 open = false;
+                status.ended++;
                 break;
             default: // ENTRY_PAD
                 break;

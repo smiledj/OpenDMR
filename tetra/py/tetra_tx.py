@@ -40,6 +40,7 @@ def rrc(alpha, sps, span):
 
 
 GSSI, CALLER, TALKER, CALL_ID = 1001, 2620001, 2620002, 77
+GSSI2 = 2002  # the second call's group
 CALL_TN = 1  # timeslot 2: the call's traffic channel
 
 
@@ -54,12 +55,20 @@ def speech_frames(path, seed):
 
 
 def bursts(seconds, seed=1, call_at=None, frames=None, e2e=0, late=False, log_frames=None, aie=False,
-           setup_enc=False, taken=False):
+           setup_enc=False, taken=False, private=None, ring=0.0, rings=False,
+           second=None):
     """the bursts' bits in order, and a log (tn, fn, mn, kind). A call from call_at seconds: its D-SETUP (to GSSI from
     CALLER, the channel timeslot 2 of the main carrier; none: late) on the MCCH (timeslot 1) for 3 multiframes, its
     speech on timeslot 2 (two frames a slot, none in frame 18) while frames last, a D-TX GRANTED to TALKER half way, a
     D-RELEASE after. aie: the cell offers air interface encryption; setup_enc: the D-SETUP's MAC PDU encrypted; taken:
-    half way one slot of the call's timeslot with encrypted signalling, the set-up not repeated after"""
+    half way one slot of the call's timeslot with encrypted signalling, the set-up not repeated after.
+    private: an individual call from CALLER to TALKER, answered ring seconds after its D-SETUP, which has no channel
+    yet; the channel then in a D-CONNECT ACKNOWLEDGE to the called party ('ack'), a D-CONNECT to the calling one, who has
+    another call identifier (14.2), or both ('ack+connect', 'connect+ack': the order); half way TALKER may transmit, and after
+    3/4 CALLER again ('connect': under its own identifier).
+    rings: another individual call rings (its D-SETUP, no channel) while the call goes on
+    second: another group call is set up while the call goes on, its channel on another timeslot ('slot'), another
+    carrier ('carrier') or the call's own, given away ('channel')"""
     rnd = random.Random(seed)
     e30 = L.ext_colour_code(MCC, MNC, CC)
     n = int(seconds * SYM_RATE / 255) + 1
@@ -74,6 +83,20 @@ def bursts(seconds, seed=1, call_at=None, frames=None, e2e=0, late=False, log_fr
     granted = L.mac_resource(GSSI, L.llc_mle_cmce(L.d_tx_granted(CALL_ID, TALKER)))
     release = L.mac_resource(GSSI, L.llc_mle_cmce(L.d_release(CALL_ID)))
     other = L.mac_resource(0x5A5A5A, [rnd.randint(0, 1) for _ in range(80)], enc=2)
+    if private:
+        ca = L.chan_alloc(8 >> CALL_TN, MAIN_CARRIER)
+        ringing = L.mac_resource(TALKER, L.llc_mle_cmce(L.d_setup(CALL_ID, CALLER, e2e, private=True)))
+        through = {'ack': L.mac_resource(TALKER, L.llc_mle_cmce(L.d_connect_ack(CALL_ID)), ca=ca),
+                   'connect': L.mac_resource(CALLER, L.llc_mle_cmce(L.d_connect(CALL_ID + 1)), ca=ca)}
+        granted = L.mac_resource(TALKER, L.llc_mle_cmce(L.d_tx_granted(CALL_ID)))
+        granted_caller = L.mac_resource(CALLER, L.llc_mle_cmce(L.d_tx_granted(CALL_ID + 1)))
+        release = L.mac_resource(TALKER, L.llc_mle_cmce(L.d_release(CALL_ID)))
+    other_setup = L.mac_resource(TALKER + 7, L.llc_mle_cmce(L.d_setup(CALL_ID + 9, CALLER + 7, private=True)))
+    second_setup = None
+    if second:
+        ca = L.chan_alloc(8 >> (CALL_TN + (second == 'slot')), MAIN_CARRIER + (second == 'carrier'))
+        second_setup = L.mac_resource(GSSI2, L.llc_mle_cmce(L.d_setup(CALL_ID + 5, CALLER + 5)), ca=ca)
+    ringings = others = seconds_sent = 0
     setups = len(frames) // 2 if taken else len(frames)  # the set-up repeated until this frame
     signalled = {'setup': 0, 'granted': 0, 'release': 0}
     for k in range(n):
@@ -86,10 +109,25 @@ def bursts(seconds, seed=1, call_at=None, frames=None, e2e=0, late=False, log_fr
             log.append((tn, fn, mn, 'SDB'))
         elif tn == 0 and fn != 18:
             pdus = []
-            if call_at is not None and t >= call_at:
-                if not late and signalled['setup'] < 3 * 17 and fi < setups:
+            if private and t < call_at:
+                if t >= call_at - ring and ringings < 17:
+                    pdus = [ringing]
+                    ringings += 1
+            elif call_at is not None and t >= call_at:
+                if private and signalled['setup'] < 17 and fi < len(frames):
+                    pdus = [through[p] for p in private.split('+')]
+                    signalled['setup'] += 1
+                elif rings and len(frames) // 4 <= fi < len(frames) // 2 and others < 6:
+                    pdus = [other_setup]
+                    others += 1
+                elif second and len(frames) // 4 <= fi < len(frames) // 2 and seconds_sent < 6:
+                    pdus = [second_setup]
+                    seconds_sent += 1
+                elif not private and not late and signalled['setup'] < 3 * 17 and fi < setups:
                     pdus = [setup]
                     signalled['setup'] += 1
+                elif private and 'connect' in private and 3 * len(frames) // 4 <= fi < len(frames):
+                    pdus = [granted_caller]
                 elif fi >= len(frames) // 2 and signalled['granted'] < 17 and fi < len(frames):
                     pdus = [granted]
                     signalled['granted'] += 1
@@ -176,6 +214,12 @@ def main():
     ap.add_argument('--aie', action='store_true', help='the cell offers air interface encryption (SYSINFO)')
     ap.add_argument('--setup-enc', action='store_true', help="the call's set-up encrypted (air interface)")
     ap.add_argument('--taken', action='store_true', help="encrypted signalling on the call's timeslot half way")
+    ap.add_argument('--private', choices=['ack', 'connect', 'ack+connect', 'connect+ack'], default=None,
+                    help='an individual call, its channel in these messages')
+    ap.add_argument('--ring', type=float, default=0.5, help='... answered so long after its set-up (s)')
+    ap.add_argument('--rings', action='store_true', help='another individual call rings during the call')
+    ap.add_argument('--second', choices=['slot', 'carrier', 'channel'], default=None,
+                    help='another group call set up during the call, its channel there')
     ap.add_argument('--call-frames', type=int, default=None, help='this many speech frames (then the release)')
     ap.add_argument('--frames-out', default=None, help='the speech frames sent, A and B of each slot: 274 bytes, a '
                     'bit each (tetra_rx.c FRAMES writes those decoded the same way)')
@@ -183,7 +227,7 @@ def main():
     frames = speech_frames(a.speech, a.seed)[:a.call_frames] if a.call is not None else None
     sent = []
     bl, log = bursts(a.seconds, a.seed, a.call, frames, int(a.e2e), a.late, sent, a.aie, a.setup_enc,
-                     a.taken)
+                     a.taken, a.private, a.ring, a.rings, a.second)
     if a.frames_out:
         np.array([fa + fb for fa, fb in sent], np.uint8).tofile(a.frames_out)
     if a.kind == 'disc':

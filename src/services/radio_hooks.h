@@ -55,6 +55,7 @@ void radio_phy_tx_gate_at(uint32_t pa_at); // ... then the gate, its first burst
 // switched while the amplifier is off (a click otherwise, mostly while transmitting)
 void radio_beep_path(bool on);
 void radio_beep_amp(bool on);
+bool radio_fm_tx_silent(void); // FM is sent: no beep now, it would go on the air (radio_tx.c)
 void radio_broadcast_amp(bool on); // the amplifier for the FM broadcast receiver (fm_broadcast.c)
 
 // The input (input.c) and P25 (a sync): a key, the knob or a call: the receive power saving starts over; a key stops

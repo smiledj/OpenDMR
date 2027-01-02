@@ -32,7 +32,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// The stations heard, the most recent first (uiUtilities.c lastHeardListUpdate(), callsList): DMR, P25 and NXDN by
+// The stations heard, the most recent first (uiUtilities.c lastHeardListUpdate(), callsList): DMR, P25, NXDN and TETRA by
 // their ID, M17, YSF and D-STAR by their callsign. The receivers add the callers (from their tasks, not from an
 // interrupt); the last heard screen and the channel screen's recent callers show them. Each change posts a
 // UI_EVENT_DATA with UI_DATA_LAST_HEARD.
@@ -41,6 +41,8 @@
 #define LAST_HEARD_TEXT_SIZE  32
 #define LAST_HEARD_PC_FLAG    0x03 // in the top byte of tg_or_pc: a private call (HR_C7000 PC_CALL_FLAG)
 #define LAST_HEARD_CALLED_SIZE 12 // a callsign mode's destination ("ALL", "CQCQCQ", a callsign)
+#define LAST_HEARD_TS_TETRA   0xF8 // TETRA: the talker's SSI, its group (or the individual called) in tg_or_pc
+#define LAST_HEARD_TS_TETRA_DM 0xF7 // ... in direct mode
 // timeslot: 0 / 1 on DMR, else the mode (last_heard_mode())
 #define LAST_HEARD_TS_UNKNOWN 0xFF // P25
 #define LAST_HEARD_TS_NXDN    0xFE
@@ -51,7 +53,7 @@
 #define LAST_HEARD_TS_MDC     0xF9 // an MDC1200 unit ID on FM (mdc_rx.c): its 4 hex digits (and a contact) in text
 
 typedef struct {
-    uint32_t id;                             // the caller's DMR ID (P25 / NXDN: its unit ID); 0: a callsign mode
+    uint32_t id;                             // the caller's DMR ID (P25 / NXDN: its unit ID, TETRA: its SSI); 0: a callsign mode
     uint32_t tg_or_pc;                       // the talk group, or LAST_HEARD_PC_FLAG << 24 | the called DMR ID
     uint32_t time_ms;                        // systime when heard last
     int32_t latitude_e5;                     // the position of its last GPS Info LC, 1/100000 degree, + north

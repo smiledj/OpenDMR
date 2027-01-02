@@ -789,8 +789,9 @@ static void sync_blocks(tetra_phy *p, const int8_t *soft)
 
 // a normal burst with training sequence 1 (one block of 432 bits: SCH/F or TCH/S): on a speech timeslot (not in frame
 // 18) its speech tried, on a signalling timeslot SCH/F (8.3.1.4.5: 268 bits, (432, 103), a 16-bit CRC); on one that
-// is both SCH/F first unless the call's channel is known (speech_first): the speech's 8-bit CRC alone would pass one
-// block in 256. Each Viterbi costs: the caller keeps the masks to the timeslots that matter
+// is both SCH/F first, also in a call: the speech's 8-bit CRC passes one block in 256, and always an empty one (the null
+// PDU), which kept a call whose release was missed for ever. Each Viterbi costs: the caller keeps the masks to the
+// timeslots that matter
 static void full(tetra_phy *p, const int8_t *soft)
 {
     if (cell_scr_e30 != p->e30) {
@@ -801,38 +802,29 @@ static void full(tetra_phy *p, const int8_t *soft)
     memcpy(&full_slot[216], &soft[bkn2_at(p)], 216);
     bool speech = p->on_speech && (p->speech_mask & (1u << p->tn)) && (p->fn != 18);
     bool signal = (p->signal_mask & (1u << p->tn)) != 0;
-    uint8_t *b = block_bits;
-    for (int pass = 0; pass < 2; pass++) {
-        if ((pass == 0) == p->speech_first) {
-            if (!speech) {
-                continue;
+    if (signal) {
+        uint8_t *b = block_bits;
+        decode_block(full_slot, 432, 103, cell_scr, b);
+        if (crc_ok(b, 268)) {
+            p->stats.schf_ok++;
+            if (p->on_signal) {
+                p->on_signal(p->ctx, b, 268, p->tn);
             }
-            int8_t *s4 = s3_work;
-            for (int k = 0; k < 432; k++) {
-                s4[k] = cell_scr[k] ? (int8_t)-full_slot[k] : full_slot[k];
-            }
-            if (tetra_tch_decode(s4, speech_a, speech_b)) {
-                p->stats.speech_ok++;
-                p->on_speech(p->ctx, p->tn, speech_a, speech_b, true);
-                return;
-            }
-        } else {
-            if (!signal) {
-                continue;
-            }
-            decode_block(full_slot, 432, 103, cell_scr, b);
-            if (crc_ok(b, 268)) {
-                p->stats.schf_ok++;
-                if (p->on_signal) {
-                    p->on_signal(p->ctx, b, 268, p->tn);
-                }
-                return;
-            }
+            return;
         }
     }
     if (speech) {
-        p->stats.speech_bad++;
-        p->on_speech(p->ctx, p->tn, speech_a, speech_b, false); // lost: concealed
+        int8_t *s4 = s3_work;
+        for (int k = 0; k < 432; k++) {
+            s4[k] = cell_scr[k] ? (int8_t)-full_slot[k] : full_slot[k];
+        }
+        bool good = tetra_tch_decode(s4, speech_a, speech_b);
+        if (good) {
+            p->stats.speech_ok++;
+        } else {
+            p->stats.speech_bad++;
+        }
+        p->on_speech(p->ctx, p->tn, speech_a, speech_b, good); // a lost one: concealed
     }
 }
 

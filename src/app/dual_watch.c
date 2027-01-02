@@ -319,7 +319,8 @@ static void load_path(int i)
     if (p->channel.mode == CODEPLUG_MODE_NXDN) {
         p->talk_group = 1; // NXDN: TG 1 when nothing is set (tx_target_apply())
         nxdn_src = nxdn_id_get();
-    } else if ((p->channel.mode != CODEPLUG_MODE_DMR) && (p->channel.mode != CODEPLUG_MODE_P25)) {
+    } else if ((p->channel.mode != CODEPLUG_MODE_DMR) && (p->channel.mode != CODEPLUG_MODE_P25) &&
+               (p->channel.mode != CODEPLUG_MODE_TETRA)) {
         return;
     }
     if (home) {
@@ -370,16 +371,16 @@ static void load_paths(void)
     }
 }
 
-// A path's target for the radio: DMR its TX ID, P25 its NAC and talk group (trunk following's too), NXDN its RAN and
-// group or unit (16 bits, else TG 1), M17 its CAN, YSF its DG-ID, D-STAR its route; the selected one
-// the home screen's, set when its channel is asked (tx_target_apply(): also when the other path is on the radio, so
-// it is set again after each event, radio_channel())
+// A path's target for the radio: DMR its TX ID (TETRA too: its group filter's), P25 its NAC and talk group (trunk
+// following's too), NXDN its RAN and group or unit (16 bits, else TG 1), M17 its CAN, YSF its DG-ID, D-STAR its route;
+// the selected one the home screen's, set when its channel is asked (tx_target_apply(): also when the other path is on
+// the radio, so it is set again after each event, radio_channel())
 static void path_target(int i)
 {
     if ((i == selected()) && home_channel()) {
         return; // asking the home screen for its channel gave the radio its target
     }
-    if (paths[i].channel.mode == CODEPLUG_MODE_DMR) {
+    if ((paths[i].channel.mode == CODEPLUG_MODE_DMR) || (paths[i].channel.mode == CODEPLUG_MODE_TETRA)) {
         dmr_set_tx_id(paths[i].talk_group);
     } else if (paths[i].channel.mode == CODEPLUG_MODE_P25) {
         p25_radio_set_target(codeplug_channel_p25_rx_nac(&paths[i].channel), (uint16_t)paths[i].talk_group);

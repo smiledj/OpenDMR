@@ -26,8 +26,8 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-// The SSTV sender (#662): an image of the flash's slots (sstv_store.h: the one to send, or the one received last) on
-// the FM channel, as plain FM (no start / end tones) with the channel's CTCSS / DCS, the audio from the baseband's TX
+// The SSTV sender (#662): an image of the flash (sstv_store.h: the one to send, or a received one) on the FM
+// channel, as plain FM (no start / end tones) with the channel's CTCSS / DCS, the audio from the baseband's TX
 // RAM (radio_fm_baseband()): sstv_txgen.c's samples by an 8 kHz interrupt, the frames' records read ahead from the
 // flash by a task of its own. Its state in the overlay RAM (OVERLAY_SSTV_TX): the APRS receiver waits meanwhile.
 #ifndef SSTV_TX_H
@@ -47,7 +47,7 @@ typedef enum {
 typedef enum {
     SSTV_TX_DONE,       // the whole image sent
     SSTV_TX_CANCELLED,  // sstv_tx_cancel(), or the transmission ended by another (the PTT)
-    SSTV_TX_NO_IMAGE,   // the slot holds none
+    SSTV_TX_NO_IMAGE,   // none at the address
     SSTV_TX_REFUSED,    // the channel can't (not FM, receive only, the band ...), or the radio didn't transmit
 } sstv_tx_result;
 
@@ -66,7 +66,7 @@ extern volatile int16_t sstv_tx_amp_wide;
 extern volatile int16_t sstv_tx_amp_narrow;
 
 void sstv_tx_init(void);
-bool sstv_tx_send(int slot); // false: sending already (else the result comes in the status)
+bool sstv_tx_send(uint32_t base); // the image at that address (sstv_store.h); false: sending already (else the result comes in the status)
 void sstv_tx_cancel(void);
 bool sstv_tx_running(void);  // keying or sending: the overlay RAM the sender's
 void sstv_tx_status(sstv_tx_status_t *s);

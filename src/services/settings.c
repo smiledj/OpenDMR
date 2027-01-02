@@ -211,7 +211,7 @@ static bool check_ranges(void)
     CHECK(dual_watch_path[0], -2, 1024);  // dual_watch.c: a channel number, -1 VFO A, -2 VFO B
     CHECK(dual_watch_path[1], -2, 1024);
     CHECK(tx_power_level, 0, 9);          // radio.c POWER_LEVELS
-    CHECK(tx_timeout_beep_x5_secs, 0, 4); // sound_options.c
+    CHECK(tx_timeout_beep_x5_secs, 0, 4);
     CHECK(beep_volume_divider, 0, 10);
     CHECK(mic_gain_dmr, 0, 20);
     CHECK(mic_gain_fm, 0, 31);

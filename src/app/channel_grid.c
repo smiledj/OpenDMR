@@ -50,6 +50,7 @@
 #include "channel_actions.h"
 #include "channel_grid.h"
 #include "channel_value.h"
+#include "vfo_screen.h"
 
 #define CARDS      2 // RX and TX: the first two items, the tiles after them
 #define ITEMS_MAX  (CARDS + 48)
@@ -59,6 +60,13 @@
 #define GRID_TOP   66
 #define PAD        4
 #define TAG_PAD    5
+
+// The question of an action asking first
+#define CONFIRM_X     (WIDGET_SAFE + 6) // as the lists' text
+#define CONFIRM_WIDTH (FB_WIDTH - (2 * CONFIRM_X))
+#define CONFIRM_GAP   10 // over the question, a line and the text under it
+#define CONFIRM_LINE  26
+#define CONFIRM_PART  46 // a part's last text to the next part's first
 
 // The frequencies a size under the channel screen's: "462.662" 22 px, "50" 17 px
 static const freq_style_t FREQ_STYLE_GRID = {&font_saira22_semibold, &font_saira17_semibold, 2};
@@ -313,15 +321,53 @@ static void draw_frequency(int32_t x, int32_t y, int32_t w, bool tx, bool select
     }
 }
 
-// An action asking first: what it does, yes / no on the keys
+// A frequency and its mode on a line of the question
+static void draw_frequency_mode(int32_t y, const char *frequency, const char *mode, theme_colour_t colour)
+{
+    char line[(2 * LABEL_SIZE) + 2];
+
+    snprintf(line, sizeof(line), "%s  %s", frequency, mode);
+    draw_text(CONFIRM_X, y, line, &font_roboto20, FONT_ALIGN_LEFT, colour);
+}
+
+// An action asking first: the channel as it is (when it is overwritten), the VFO that goes into it, yes / no on the
+// keys. "Overwrite ?" alone was taken for saving the channel's changes (#834)
 static void draw_confirm(void)
 {
     char label[LABEL_SIZE];
     char value[VALUE_SIZE];
+    char frequency[LABEL_SIZE];
+    int number = vfo_screen_current();
+    const codeplug_channel_t *vfo = vfo_screen_vfo(number);
+    bool overwrites = channel_actions_overwrites(confirming);
+    int32_t y = WIDGET_MAIN_TOP + CONFIRM_GAP;
 
     channel_details_format(confirming, label, sizeof(label), value, sizeof(value));
     bars_draw_title(label, NULL);
-    list_view_draw_text(channel_actions_confirm_text(confirming), text(TEXT_PLEASE_CONFIRM), THEME_COLOUR_TEXT);
+    draw_text(CONFIRM_X, y, channel_actions_confirm_text(confirming), &font_roboto20, FONT_ALIGN_LEFT,
+              THEME_COLOUR_TEXT);
+    y += CONFIRM_PART;
+    if (overwrites) {
+        char title[LABEL_SIZE];
+        char mode[LABEL_SIZE];
+
+        channel_details_heading(title, sizeof(title), frequency, sizeof(frequency), mode, sizeof(mode));
+        separator_draw(CONFIRM_X, y - CONFIRM_GAP, CONFIRM_WIDTH);
+        draw_text(CONFIRM_X, y, text(TEXT_CHANNEL_NOW), &font_roboto17, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_DIM);
+        draw_text_fitted(CONFIRM_X, y + CONFIRM_LINE, title, &font_roboto20, CONFIRM_WIDTH, THEME_COLOUR_TEXT);
+        draw_frequency_mode(y + (2 * CONFIRM_LINE), frequency, mode, THEME_COLOUR_TEXT);
+        y += (2 * CONFIRM_LINE) + CONFIRM_PART;
+    }
+    snprintf(value, sizeof(value), "%s VFO %c", text(overwrites ? TEXT_CHANNEL_BECOMES : TEXT_CHANNEL_FROM),
+             (number == 0) ? 'A' : 'B');
+    digit_entry_format_frequency(vfo->rx_freq, frequency, sizeof(frequency));
+    separator_draw(CONFIRM_X, y - CONFIRM_GAP, CONFIRM_WIDTH);
+    draw_text(CONFIRM_X, y, value, &font_roboto17, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_DIM);
+    draw_frequency_mode(y + CONFIRM_LINE, frequency, codeplug_mode_name(vfo->mode), THEME_COLOUR_ACCENT);
+    if (overwrites) {
+        draw_text(CONFIRM_X, y + (2 * CONFIRM_LINE) + CONFIRM_GAP, text(TEXT_NAME_STAYS), &font_roboto17,
+                  FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_DIM);
+    }
     bars_draw_keys(text(TEXT_YES), text(TEXT_NO));
 }
 

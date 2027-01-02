@@ -43,6 +43,7 @@
 #include "task.h"
 #include "hw.h"
 #include "hal.h"
+#include "util.h"
 #include "leds.h"
 #include "extra_options.h"
 #include "trx.h"
@@ -65,6 +66,9 @@
 #include "ssb_radio.h"
 #include "ident_radio.h"
 #include "tetra_radio.h"
+#include "acars_radio.h"
+#include "alarm_tone.h"
+#include "tones.h"
 #include "mdc_rx.h"
 #include "heard_tone.h"
 #include "radio_internal.h"
@@ -212,7 +216,7 @@ void lna(bool on, uint32_t frequency)
 // digital channel the switch is high for it (radio_broadcast_amp())
 static volatile bool beep_path = false; // the audio switch to the baseband for a beep
 static volatile bool audio_sw_fm = false;
-static volatile bool aprs_low = false; // the APRS receiver has the switch low (aprs_gate())
+static volatile bool aprs_low = false; // the APRS (or ACARS) receiver has the switch low (aprs_path())
 static volatile bool audio_sw_broadcast = false;
 
 static void audio_switch(void)
@@ -271,7 +275,7 @@ static bool aprs_rx_rule(const codeplug_channel_t *c)
 // under a strong packet; the speaker stays quiet, its amplifier off until the squelch opens
 static bool af_out_closed(void)
 {
-    return aprs_low && is_fm() && !audio_sw_broadcast;
+    return aprs_low && (is_fm() || rs.acars_running) && !audio_sw_broadcast;
 }
 
 #define APRS_AMP_STOP_MS    20 // the amplifier off: silent after this (BROADCAST_AMP_STOP_MS)
@@ -315,6 +319,18 @@ void vApplicationIdleHook(void)
     }
 }
 
+// The alarm tone looked for on the channel (alarm_tone.h), 0: none
+static uint16_t alarm_of_channel(void)
+{
+    if (!is_fm()) {
+        return 0;
+    }
+    if (tones_is_alarm(rs.channel.rx_tone)) {
+        return rs.channel.rx_tone;
+    }
+    return ((rs.channel.not_in_codeplug_flag & CODEPLUG_WEATHER) != 0) ? TONES_ALARM_1050 : 0;
+}
+
 // Started or stopped as the channel and the requests want it (the radio task: set up, each receive tick)
 void aprs_rx_update(void)
 {
@@ -323,7 +339,10 @@ void aprs_rx_update(void)
     bool frames = (aprs_rx_asked || aprs_rx_channel) && !aprs_tuned_away();
     // also for the bass and treble (#580) or DTMF receive (#756) on any FM channel: its audio through the CPU, no APRS
     // frames looked for
-    bool want = is_fm() && !rs.is_transmitting && watched && (frames || tone_control_on() || extra_options_dtmf_rx()) &&
+    uint16_t alarm = alarm_of_channel();
+    // the alarm tone in the dual watch: from the carrier on, while it waits for the tone
+    bool alarm_watched = (alarm != 0) && (watched || (rs.dual_watch && rs.has_carrier));
+    bool want = is_fm() && !rs.is_transmitting && (alarm_watched || (watched && (frames || tone_control_on() || extra_options_dtmf_rx()))) &&
                 !sstv_tx_running(); // the SSTV sender's: its overlay RAM
 
     if (rs.aprs_running && aprs_radio_denoise_changed()) { // the option, bass or treble changed: again with them
@@ -340,7 +359,7 @@ void aprs_rx_update(void)
         aprs_rx_stop();
         return;
     }
-    rs.aprs_running = aprs_radio_start(!rs.broadcast_needs_amp && !audio_sw_broadcast, frames);
+    rs.aprs_running = aprs_radio_start(!rs.broadcast_needs_amp && !audio_sw_broadcast, frames, alarm);
     if (rs.aprs_running) {
         bool amp = rs.audio_needs_amp; // the squelch open: its sound stops while the switch moves
 
@@ -396,6 +415,7 @@ void squelch_close(void)
     }
     css_missing = 0;
     signal_low = 0;
+    alarm_tone_carrier_lost();
 }
 
 // Before a transmission: the squelch closed, the speaker's amplifier silent first (TX_AMP_STOP_MS) when it played.
@@ -455,10 +475,10 @@ void rx_settle(uint32_t ms)
 }
 
 // Receive on the channel: radioSetRx(), radioSetFrequency(), radioSetIF(). NXDN96 through the 25 kHz IF bandwidth
-// (trx.c bandwidth(); it never transmits)
+// (trx.c bandwidth(); it never transmits). AM's bandwidth is the FD6818's only (the baseband's changes FM's level)
 void receive_on(void)
 {
-    bool wide = is_wide() || codeplug_channel_nxdn96(&rs.channel);
+    bool wide = codeplug_channel_wide(&rs.channel) || codeplug_channel_nxdn96(&rs.channel);
 
     modem_pa_drive(0);
     gpio_output(PIN_PA_VHF, false);
@@ -466,11 +486,11 @@ void receive_on(void)
     lna(true, rs.channel.rx_freq);
     trx_receive(wide);
     if (is_analog()) {
-        modem_fm_receive(wide, factory_cal_rx_dac_gain());
+        modem_fm_receive(is_wide(), factory_cal_rx_dac_gain());
     }
     trx_set_frequency(rs.channel.rx_freq, wide);
     trx_receive(wide);
-    trx_set_rx_tone(is_fm() ? rs.channel.rx_tone : CODEPLUG_CSS_NONE);
+    trx_set_rx_tone((is_fm() && !tones_is_alarm(rs.channel.rx_tone)) ? rs.channel.rx_tone : CODEPLUG_CSS_NONE);
     mdc_rx_arm(is_fm()); // MDC1200 callers (#472); after a transmission as well (the FSK transmitter leaves it off)
 }
 
@@ -588,6 +608,7 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
         rs.nxdn_running = false;
     }
     aprs_rx_stop();
+    alarm_tone_reset();
     if (rs.m17_running) {
         m17_radio_stop();
         rs.m17_running = false;
@@ -615,6 +636,11 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
     if (rs.tetra_running) {
         tetra_radio_stop();
         rs.tetra_running = false;
+    }
+    if (rs.acars_running) {
+        acars_radio_stop();
+        rs.acars_running = false;
+        aprs_path(false);
     }
 
     if (valid) {
@@ -668,10 +694,20 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
         if (!is_fm()) {
             trx_set_demod(demod_of(rs.channel.mode));
         }
+        if ((rs.channel.not_in_codeplug_flag & CODEPLUG_ACARS) != 0) {
+            trx_am_wide();
+        }
         modem_set_frequency_calibration(cal->valid, cal->osc_tune, cal->rx_adjust, factory_cal_mod_bias(rs.channel.tx_freq));
         receive_on();
         aprs_rx_channel = aprs_rx_rule(&rs.channel);
         aprs_rx_update();
+        // ACARS: the AM audio into the recording the way the APRS receiver has FM's, the speaker's amplifier off
+        if ((rs.channel.not_in_codeplug_flag & CODEPLUG_ACARS) != 0) {
+            rs.acars_running = acars_radio_start();
+            if (rs.acars_running) {
+                aprs_path(true);
+            }
+        }
     } else {
         // DMR (trxSetModeAndBandwidth(), trxSetFrequency()): the engine stopped while the frequency changes, the
         // FD6818 DMR table each time (as FM's above: not what the mode before left in it), then the engine started on
@@ -1036,11 +1072,11 @@ void squelch_check(void)
     bool fm = is_fm();
     // AM by the noise as FM: its gain follows the signal (trx_am_gain_step()), the RSSI stays near one reading
     bool by_noise = fm || (rs.channel.mode == CODEPLUG_MODE_AM);
-    uint8_t am_cut = trx_am_gain_step(); // dB the AM gain took off (0 outside AM)
+    int am_cut = trx_am_gain_step(); // dB the AM gain is under FM's (0 outside AM)
     bool monitor = monitored(); // held open: FM / AM over any noise reading, SSB from 0
     int level = monitor ? (by_noise ? SQUELCH_OPEN : 0) : (by_noise ? squelch_level() : rssi_squelch_level());
     // the receive tone of the channel, unless the analog filter of the quick menu is "none" (trxAnalogFilterLevel)
-    bool tone = fm && !monitor && (rs.channel.rx_tone != CODEPLUG_CSS_NONE) && (settings.analog_filter_level != 0);
+    bool tone = fm && !monitor && (rs.channel.rx_tone != CODEPLUG_CSS_NONE) && ((settings.analog_filter_level != 0) || ((rs.channel.not_in_codeplug_flag & CODEPLUG_WEATHER) != 0));
     bool open;
     bool close;
 
@@ -1048,7 +1084,7 @@ void squelch_check(void)
         mdc_rx_pass(rs.has_carrier); // under the squelch as well: a weak caller's ID
     }
     trx_read_signal(&signal, &noise);
-    signal = (uint8_t)(((signal + am_cut) > 255) ? 255 : (signal + am_cut)); // the S meter: the AM gain added back
+    signal = (uint8_t)CLAMP(signal + am_cut, 0, 255); // the S meter: as with FM's gain
     signal_raw = signal;
     noise_raw = noise;
     add_sample(signal);
@@ -1097,7 +1133,9 @@ void squelch_check(void)
 
     // the speaker may play: the receive tone there (if any), and not a channel that receives APRS with its sound off
     // (#542: the packets decoded all the same, af_out_closed()), unless held open by the monitor
-    bool tone_ok = (!tone || trx_rx_tone_detected(rs.channel.rx_tone)) &&
+    bool alarm = tones_is_alarm(rs.channel.rx_tone);
+    bool alarm_open = (alarm_of_channel() != 0) && alarm_tone_pass(alarm_of_channel()); // on the page listening: known
+    bool tone_ok = (!tone || (alarm ? alarm_open : trx_rx_tone_detected(rs.channel.rx_tone))) &&
                    (monitor || !aprs_rx_channel || !extra_option(EXTRA_OPTION_APRS_SOUND_OFF)) &&
                    !(rs.channel.not_in_codeplug_flag & CODEPLUG_SILENT);
 

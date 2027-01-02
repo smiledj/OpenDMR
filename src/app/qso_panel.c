@@ -541,6 +541,24 @@ void qso_panel_draw_dtmf(const char *symbols, bool wide, const char *channel_nam
     draw_callsign_call("FM", symbols, NULL, NULL, NULL, "DTMF", NULL, channel_name, power, wide ? "25K" : "12.5K");
 }
 
+#define TETRA_NAME_SIZE 49 // a contact's name in UTF-8
+
+// A TETRA address by the name of the contact with that number (type: CODEPLUG_CALL_x), else the number; "" for 0. Never
+// from the DMR IDs: TETRA's addresses are others (#746)
+static void tetra_name(uint32_t id, uint8_t type, char *out, size_t size)
+{
+    static codeplug_contact_t contact; // not on the stack
+    int index = id ? codeplug_contact_find(id, type, 0) : 0;
+
+    if ((index > 0) && codeplug_get_contact(index, &contact)) {
+        codeplug_text_name(contact.name, CODEPLUG_NAME_LENGTH, out, size);
+    } else if (id) {
+        snprintf(out, size, "%lu", (unsigned long)id);
+    } else {
+        out[0] = '\0';
+    }
+}
+
 void qso_panel_draw_tetra(const tetra_result_t *cell, const char *channel_name)
 {
     const tetra_cell *c = &cell->cell;
@@ -559,18 +577,18 @@ void qso_panel_draw_tetra(const tetra_result_t *cell, const char *channel_name)
     }
     if (call->active) {
         // a call: who talks (its SSI, "" not known), to whom (a group's GSSI or an individual's ISSI), its timeslot;
-        // ENC: encrypted or could be, never played; MUTE: the voice off (tetra_radio_set_voice())
-        char talker[12] = "";
-        char to[16] = "";
+        // ENC: encrypted or could be, never played; MUTE: the voice off (tetra_radio_set_voice()) or the group
+        // not wanted (the DMR filter)
+        char talker[TETRA_NAME_SIZE];
+        char to[TETRA_NAME_SIZE];
         char ts[8] = "";
         const char *status = cell->encrypted ? "ENC" : (cell->playing ? NULL : "MUTE");
 
-        if (call->talker) {
-            snprintf(talker, sizeof(talker), "%lu", (unsigned long)call->talker);
-        }
-        if (call->called) {
-            snprintf(to, sizeof(to), "%lu", (unsigned long)call->called);
-        }
+        tetra_name(call->talker, CODEPLUG_CALL_PRIVATE, talker, sizeof(talker));
+        tetra_name(call->called, // a group, or an individual
+                   codeplug_contact_find(call->called, CODEPLUG_CALL_GROUP, 0) ? CODEPLUG_CALL_GROUP
+                                                                                : CODEPLUG_CALL_PRIVATE,
+                   to, sizeof(to));
         for (int tn = 0; tn < 4; tn++) {
             if (call->tn_mask & (1u << tn)) {
                 snprintf(ts, sizeof(ts), "TS %d", tn + 1);

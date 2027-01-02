@@ -15,7 +15,7 @@ permission (see "Licences").
 Features: DMR / FM / **P25** (Phase 1 simplex group calls) / **NXDN** (NXDN48 simplex group and individual calls) / **M17** / **YSF** (System Fusion DN simplex) / **D-STAR**
 receive and transmit, channels and VFO, scan, dual watch, contacts, last heard, FM broadcast
 radio, GPS, APRS beacons, amateur satellite passes, SSTV pictures
-(receive and send, 14 modes, also from a satellite pass), DMR hotspot (MMDVM), VOX, user-defined keys, ... See the
+(receive and send, 14 modes, also from a satellite pass), ACARS receive (the aircraft's text messages), NOAA weather radio with its alerts (SAME), DMR hotspot (MMDVM), VOX, user-defined keys, ... See the
 [user manual](docs/manual.en.md).
 
 <p align="center">
@@ -172,7 +172,7 @@ only on `main`, once `main` is pushed.
 | [rogerclarkmelbourne/DM32](https://github.com/rogerclarkmelbourne/DM32) | DM-32 flash backup / write scripts (the bootloader handshake) |
 | [M7OCM/DM-32UV](https://github.com/M7OCM/DM-32UV) | Stock CPS and stock firmware archive (to go back to the stock firmware) |
 | [infamy/DM32-Protocol-Spec](https://github.com/infamy/DM32-Protocol-Spec) | The DM-32 programming protocol |
-| [gzalo/RadioFoundry](https://github.com/gzalo/RadioFoundry) | Another open DMR firmware with DM-32UV support |
+| [RadioFoundry/RadioFoundry](https://github.com/RadioFoundry/RadioFoundry) | Another open DMR firmware with DM-32UV support |
 
 ## Licences
 

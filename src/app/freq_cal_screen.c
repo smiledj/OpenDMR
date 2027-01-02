@@ -44,6 +44,7 @@
 #include "radio.h"
 #include "ssb_radio.h"
 #include "systime.h"
+#include "util.h"
 #include "freq_cal.h"
 #include "freq_cal_screen.h"
 
@@ -275,7 +276,7 @@ static void draw(void)
     }
     format_signed(value, sizeof(value), freq_cal_ppb() / 10, "ppm");
     row(5, TEXT_FREQ_CAL_CORRECTION, value);
-    row(7, TEXT_FREQ_CAL_HINT, NULL);
+    row(MIN(7, list_view_rows_shown() - 1), TEXT_FREQ_CAL_HINT, NULL); // a row left free where there is one
 
     if (ready) {
         bars_draw_keys(text(TEXT_UI_SAVE), text(TEXT_UI_BACK));

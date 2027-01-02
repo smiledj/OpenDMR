@@ -154,7 +154,7 @@ static void draw(void)
 
             row_text(top + row, name, sizeof(name), value, sizeof(value));
             data.dimmed = ((top + row) >= ROWS_HEADER) && (((top + row - ROWS_HEADER) % ROWS_PER_BAND) == 0);
-            list_view_draw_row_shown(row, &data);
+            list_view_draw_row(row, &data);
         }
     }
     bars_draw_keys(NULL, text(TEXT_UI_BACK));

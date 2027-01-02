@@ -36,6 +36,7 @@
 #include "hw.h"
 #include "trx_spi.h"
 #include "trx_driver.h"
+#include "trx_fd68xx.h"
 #include "codeplug.h"
 
 #define LOCK_CHECK_FREQUENCY 14500000 // 145 MHz (10 Hz units): in band on every DM-32
@@ -62,7 +63,7 @@ static trx_bandwidth_t bandwidth(bool wide)
     if (demod == TRX_DEMOD_SSB) {
         return TRX_BANDWIDTH_6_25;
     }
-    return (wide && (demod == TRX_DEMOD_FM)) ? TRX_BANDWIDTH_25 : TRX_BANDWIDTH_12_5;
+    return wide ? TRX_BANDWIDTH_25 : TRX_BANDWIDTH_12_5;
 }
 
 /* Power on */
@@ -164,7 +165,12 @@ void trx_am_gain_reset(void)
     drv->am_gain_reset();
 }
 
-uint8_t trx_am_gain_step(void)
+void trx_am_wide(void)
+{
+    drv->am_wide();
+}
+
+int8_t trx_am_gain_step(void)
 {
     return drv->am_gain_step();
 }
@@ -290,9 +296,9 @@ void trx_tx_tone_hz(uint16_t hz)
     drv->tx_tone_hz(hz);
 }
 
-void trx_tx_tail(bool dcs, bool phase_shift)
+void trx_tx_tail(bool dcs, int shift)
 {
-    drv->tx_tail(dcs, phase_shift);
+    drv->tx_tail(dcs, shift);
 }
 
 void trx_tx_tail_end(void)
@@ -308,6 +314,16 @@ void trx_tx_fsk(const uint8_t *data, uint32_t length, bool wide)
 void trx_tx_baseband(bool on)
 {
     drv->tx_baseband(on);
+}
+
+void trx_tx_tones(bool on)
+{
+    drv->tx_tones(on);
+}
+
+uint32_t trx_tx_tones_from(void)
+{
+    return fd68xx_tx_tones_from();
 }
 
 void trx_ssb_baseband(void)

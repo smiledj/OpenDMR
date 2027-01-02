@@ -57,6 +57,7 @@
 #define CUSTOM_DATA_TYPE_DSTAR_REPEATERS 0x4454000E // dstar_lists.c: the repeaters of the channels (#592)
 #define CUSTOM_DATA_TYPE_DSTAR_CONTACTS  0x4454000F // dstar_lists.c: the contacts to pick YOUR from (#524)
 #define CUSTOM_DATA_TYPE_RX_GROUP_MORE   0x44540010 // codeplug.c: TG list places 33 .. 64 (#525)
+#define CUSTOM_DATA_TYPE_WEATHER          0x44540011 // weather_store.c: the weather radio page (#800)
 #define CUSTOM_DATA_TYPE_MENU_PLACES     0x4D454E55 // list.c ("MENU")
 
 uint32_t custom_data_find(uint32_t type, uint32_t *length);                  // the data address in the window; 0: none

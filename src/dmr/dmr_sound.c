@@ -44,6 +44,7 @@
 #include "hal.h"
 #include "settings.h"
 #include "dmr_compat.h"
+#include "mic_level.h"
 #include "p25_phy.h"
 #include "p25_radio.h"
 #include "tone_control.h"
@@ -273,11 +274,40 @@ void RAM_CODE soundStopMicCapture(void)
     terminate();
 }
 
+// SSB (ssb_tx.c), after sound_mic_start(): its step every 39 us can't wait for the interrupt that copies and measures 80
+// samples. With this the interrupt only says that they are there and sound_mic_part() takes them out, a few at a time
+#define MIC_PART 16
+static volatile bool mic_by_parts;
+static volatile uint8_t mic_part_at = WAV_BUFFER_SIZE / 2; // the next one of the modem's 80 samples; 80: none left
+
+void sound_mic_by_parts(bool on)
+{
+    mic_part_at = WAV_BUFFER_SIZE / 2;
+    mic_by_parts = on;
+}
+
+// The next samples of a 10 ms block to their place in out[]; true: it is complete. To be called often: the modem
+// leaves the next block at the same place
+bool RAM_CODE sound_mic_part(int16_t out[WAV_BUFFER_SIZE / 2])
+{
+    int at = mic_part_at;
+    if (at >= (WAV_BUFFER_SIZE / 2)) {
+        return false;
+    }
+    volatile uint8_t *source = (volatile uint8_t *)SOUNDBUFTX + (2 * at);
+    for (int i = 0; i < MIC_PART; i++) {
+        out[at + i] = (int16_t)(source[2 * i] | (source[(2 * i) + 1] << 8));
+    }
+    mic_part_at = (uint8_t)(at + MIC_PART);
+    return (at + MIC_PART) == (WAV_BUFFER_SIZE / 2);
+}
+
 // P25 (p25_radio.c): the mic capture on its own, without the DMR engine: the playback off, the buffers emptied, the
 // PCM write interrupt filling them; sound_mic_take() takes them out (80 samples each, 10 ms; in RAM: SSB takes them
 // from its interrupt, ssb_tx.c)
 void sound_mic_start(void)
 {
+    mic_by_parts = false;
     terminate();
     mic_level_count = 0;
     isReceiving = true;
@@ -304,6 +334,16 @@ bool RAM_CODE sound_mic_take(int16_t out[WAV_BUFFER_SIZE / 2])
     return have;
 }
 
+// The digital modes' voice encoders take the mic here (SSB: ssb_tx.c)
+bool sound_voice_take(int16_t out[WAV_BUFFER_SIZE / 2])
+{
+    if (!sound_mic_take(out)) {
+        return false;
+    }
+    mic_level_block(out, settings.mic_gain_dmr);
+    return true;
+}
+
 // PCM read (vector 59): the modem wants the next buffer to play
 static void RAM_CODE pcm_read_isr(void)
 {
@@ -315,7 +355,9 @@ static void RAM_CODE pcm_read_isr(void)
 // for the AMBE encoder (as the releases, 0x135C4)
 static void RAM_CODE pcm_write_isr(void)
 {
-    if (isReceiving && (wavbuffer_count < (WAV_BUFFER_COUNT - 1))) {
+    if (mic_by_parts) {
+        mic_part_at = 0;
+    } else if (isReceiving && (wavbuffer_count < (WAV_BUFFER_COUNT - 1))) {
         volatile uint8_t *source = (volatile uint8_t *)SOUNDBUFTX;
         volatile uint8_t *destination = audioAndHotspotDataBuffer.wavbuffer[wavbuffer_write_idx];
         mic_level_t *level = &mic_levels[mic_level_count % MIC_LEVELS];

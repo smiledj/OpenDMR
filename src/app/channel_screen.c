@@ -834,7 +834,8 @@ static bool do_action(keymap_action_t action)
                 tx_target_toggle_timeslot(&channel);
                 compute_radio_channel();
                 ui_key_beep((radio_ch.flag2 & FLAG2_TIMESLOT_2) ? SOUND_KEY_FIRST_ITEM : SOUND_KEY); // back to TS1
-            } else if (channel.mode == CODEPLUG_MODE_FM) { // AM and SSB have their own filters
+            } else if ((channel.mode == CODEPLUG_MODE_FM) || (channel.mode == CODEPLUG_MODE_AM)) {
+                // SSB has its own filter
                 channel.flag4 ^= FLAG4_BANDWIDTH_25K;
                 keep(TEMP_WIDE);
                 ui_key_beep((channel.flag4 & FLAG4_BANDWIDTH_25K) ? SOUND_KEY_FIRST_ITEM : SOUND_KEY);
@@ -1366,7 +1367,7 @@ static void draw(void)
             panel.line_text = line;
         }
         bottom.mode = codeplug_mode_name(channel.mode);
-        bottom.item2 = (((channel.mode == CODEPLUG_MODE_FM) && (channel.flag4 & FLAG4_BANDWIDTH_25K)) ? "25K" : "12.5K");
+        bottom.item2 = (codeplug_channel_wide(&channel) ? "25K" : "12.5K");
         if (codeplug_mode_is_ssb(channel.mode)) {
             bottom.item2 = "3K";
         }

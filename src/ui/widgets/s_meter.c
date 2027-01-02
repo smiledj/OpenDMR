@@ -32,14 +32,17 @@
 #include "widgets.h"
 #include "draw.h"
 #include "fonts.h"
+#include "extra_options.h"
 
 // S meter of docs/manual (all the time in receive, squelch open or not): the reading, then 13 segments, S1 - S9
 // and +10 - +40 dB. Full (channel screen): reading above the segments, scale below. Compact (VFO screen, dual watch):
-// reading and segments on one line. The area is cleared when not active (transmitting).
+// reading, segments and the signal in dBm (#843, an option) on one line. The area is cleared when not active
+// (transmitting).
 #define SEGMENTS          13 // the scale's steps: S1 - S9, +10 - +40 dB
 #define UNLIT_ALPHA_DARK  2  // of FB_ALPHA_OPAQUE: the bar beyond the reading
 #define UNLIT_ALPHA_LIGHT 2
 #define COMPACT_READING 70 // width of the reading in the compact form
+#define COMPACT_DBM     46 // the dBm's at the right, the gap to the bar in it
 #define SEGMENT_GAP     3  // between the segments (as up to 0.11)
 
 // The usual scale: S1 at -121 dBm, 6 dB a unit, S9 at -73 dBm. With no antenna the receiver reads -140 dBm (VHF) and
@@ -50,9 +53,11 @@
 #define DB_PER_UNIT 6
 #define DBM_S9      (DBM_S1 + (8 * DB_PER_UNIT))
 #define OVER_S9_MAX 60
+#define DBM_NONE    (-160) // below any reading: not measured yet (just tuned), no number shown
 
 void s_meter_set_signal(s_meter_data_t *data, int dbm)
 {
+    data->dbm = (int16_t)dbm;
     data->s_units = 0;
     data->over_s9 = 0;
     if (dbm >= DBM_S1) {
@@ -76,8 +81,9 @@ void s_meter_draw(int32_t y, const s_meter_data_t *data)
 {
     static const char *const scale[SEGMENTS] = {"1",  NULL, "3",  NULL,  "5",  NULL, "7",
                                                 NULL, "9",  NULL, "+20", NULL, "+40"};
+    const bool show_dbm = data->compact && extra_options_signal_dbm();
     const int32_t bar_x = WIDGET_MARGIN + (data->compact ? COMPACT_READING : 0);
-    const int32_t width = FB_WIDTH - WIDGET_SAFE - bar_x;
+    const int32_t width = FB_WIDTH - WIDGET_SAFE - bar_x - (show_dbm ? COMPACT_DBM : 0);
     // compact: as high as the reading's capitals and digits beside it (roboto20: 14 rows from 5 below the top)
     const int32_t bar_height = (data->compact ? 8 : 12);
     const int32_t bar_y = y + (data->compact ? 8 : 30); // compact: on the reading's caps
@@ -104,13 +110,22 @@ void s_meter_draw(int32_t y, const s_meter_data_t *data)
                   FONT_ALIGN_LEFT, THEME_COLOUR_TX);
     }
 
+    if (show_dbm) { // the number as large as the reading, "dBm" small under it, on the scale's line
+        if (data->dbm > DBM_NONE) {
+            snprintf(reading, sizeof(reading), "%d", data->dbm);
+            draw_text(FB_WIDTH - WIDGET_SAFE, y, reading, font, FONT_ALIGN_RIGHT, THEME_COLOUR_TEXT);
+        }
+        draw_text(FB_WIDTH - WIDGET_SAFE, bar_y + bar_height + 1, "dBm", small, FONT_ALIGN_RIGHT,
+                  THEME_COLOUR_TEXT_DIM);
+    }
+
     s_meter_draw_bar(bar_x, bar_y, width, bar_height, data);
     for (int32_t i = 0; i < SEGMENTS; i++) {
         // under its segment's middle, or its step's
         int32_t x = widgets_classic() ? (segment_x(bar_x, width, i) + (segment_width(width) / 2))
                               : (bar_x + ((i * width) / SEGMENTS) + (width / (2 * SEGMENTS)));
 
-        if (scale[i]) {
+        if (scale[i] && !(show_dbm && (i == 10))) { // no room for "+20" beside "+40"
             draw_text(MIN(x, FB_WIDTH - WIDGET_SAFE - 8), bar_y + bar_height + (data->compact ? 1 : 4), scale[i],
                       &font_roboto12, FONT_ALIGN_CENTER, (i >= 9) ? THEME_COLOUR_TX : THEME_COLOUR_TEXT_DIM);
         }

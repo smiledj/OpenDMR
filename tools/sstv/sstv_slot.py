@@ -1,11 +1,12 @@
-"""The radio's SSTV slots over the cable (src/services/sstv_store.h, #662): an image into the slot to send, a slot's
-image out as a PNG.
+"""The radio's SSTV images over the cable (src/services/sstv_store.h, #662, #778): the image to send written, any image
+out as a PNG.
 
-  sstv_slot.py put PORT MODE IMAGE      the image (PNG/JPG, or "bars") into the slot to send, as MODE's records
-  sstv_slot.py get PORT rx|tx OUT.png   a slot's image at the mode's size (frames not there: black)
-  sstv_slot.py info PORT                both slots' headers
+  sstv_slot.py put PORT MODE IMAGE        the image (PNG/JPG, or "bars") as the one to send, as MODE's records
+  sstv_slot.py get PORT rx|rxN|tx OUT.png a received image (rx1 or rx: the newest, rx2 the one before ...) or the one
+                                          to send, at the mode's size (frames not there: black)
+  sstv_slot.py info PORT                  the headers of all: the received ones (the newest first), the one to send
 
-The slot written with the CPS's 'X' sector writes at 115200 (a Robot 36 image: about 30 s), read with 'R' 1."""
+The image written with the CPS's 'X' sector writes at 115200 (a Robot 36 image: about 30 s), read with 'R' 1."""
 import argparse
 import os
 import struct
@@ -21,7 +22,8 @@ import sstv_gen  # noqa: E402
 SECTOR = 0x1000
 CHUNK_WRITE = 1024
 CHUNK_READ = 1024
-SLOTS = {'rx': 0x300000, 'tx': 0x400000}
+BASE, TX, END = 0x300000, 0x400000, 0x4FF000
+SHOWN = 16  # frames a received image has at least
 MARKS, END_MARK, DATA = 256, 1024, 4096
 NAMES = list(sstv_gen.MODES)  # the firmware's order (sstv_modes.h)
 
@@ -92,16 +94,39 @@ def slot_bytes(mode, img):
     return bytes(out)
 
 
-def header(link, slot):
-    h = link.read(SLOTS[slot], 64)
+def header(link, base):
+    h = link.read(base, 64)
     if h[:4] != b'SSTV' or h[4] != 1:
         return None
-    cols, lines, frames, record, t, freq, offset = struct.unpack_from('<HHHHIIh', h, 8)
+    cols, lines, frames, record, t, freq, offset, _, number = struct.unpack_from('<HHHHIIhHI', h, 8)
     mode = next((m for m in NAMES if sstv_gen.MODES[m][0] == h[5]), None)
-    marks = link.read(SLOTS[slot] + MARKS, frames)
-    end = link.read(SLOTS[slot] + END_MARK, 1)[0]
-    return dict(mode=mode, cols=cols, lines=lines, frames=frames, record=record, time=t, freq=freq * 10,
+    if mode is None or frames > lines or record > 3200:
+        return None
+    marks = link.read(base + MARKS, frames)
+    end = link.read(base + END_MARK, 1)[0]
+    return dict(base=base, number=0 if number == 0xFFFFFFFF else number, mode=mode, cols=cols, lines=lines, frames=frames, record=record, time=t, freq=freq * 10,
                 offset=offset, written=sum(1 for b in marks if b == 0), marks=marks, end=end)
+
+
+def received(link):
+    """the received images' headers, the newest first (sstv_store.c next_image())"""
+    end = lambda h, frames: h['base'] + SECTOR * (1 + -(-frames * h['record'] // SECTOR))
+    tx = header(link, TX)
+    tx_end = end(tx, tx['frames']) if tx else TX
+    out, at = [], BASE
+    while at < END:
+        if at == TX:
+            at = max(tx_end, TX + SECTOR)
+            continue
+        h = header(link, at) if link.read(at, 4) == b'SSTV' else None
+        if h and h['marks'][:SHOWN] == bytes(SHOWN):
+            last = end(h, h['marks'].rfind(b'\0') + 1)
+            if last <= END and not (tx and at < tx_end and last > TX):
+                out.append(h)
+                at = last
+                continue
+        at += SECTOR
+    return sorted(out, key=lambda h: -h['number'])
 
 
 def to_rgb(mode, recs, have):
@@ -147,7 +172,7 @@ def main():
     p.add_argument('image')
     p = sub.add_parser('get')
     p.add_argument('port')
-    p.add_argument('slot', choices=SLOTS)
+    p.add_argument('image')
     p.add_argument('out')
     p = sub.add_parser('info')
     p.add_argument('port')
@@ -161,7 +186,7 @@ def main():
             from PIL import Image
             img = np.asarray(Image.open(a.image).convert('RGB'))
         data = slot_bytes(a.mode, img)
-        base = SLOTS['tx']
+        base = TX
         link.put_sector(base, b'\xff' * SECTOR)  # no image while it is written
         for at in range(SECTOR, len(data), SECTOR):
             link.put_sector(base + at, data[at:at + SECTOR])
@@ -169,16 +194,24 @@ def main():
         link.put_sector(base, data[:SECTOR])
         print('\r%d KB in %.0f s' % (len(data) // 1024, time.time() - t0))
     elif a.cmd == 'info':
-        for s in SLOTS:
-            h = header(link, s)
+        images = [('rx%d' % (i + 1), h) for i, h in enumerate(received(link))]
+        for name, h in images + [('tx', header(link, TX))]:
             if h:
                 h.pop('marks')
-            print(s, h)
+                h['base'] = '0x%06X' % h['base']
+            print(name, h)
     else:
-        h = header(link, a.slot)
-        if not h or not h['mode']:
-            sys.exit('no image in the slot')
-        data = link.read(SLOTS[a.slot] + DATA, h['frames'] * h['record'])
+        if a.image == 'tx':
+            h = header(link, TX)
+        elif a.image[:2] == 'rx' and (a.image[2:] or '1').isdigit():
+            images = received(link)
+            n = int(a.image[2:] or 1)
+            h = images[n - 1] if 1 <= n <= len(images) else None
+        else:
+            sys.exit('which image: rx, rx1, rx2 ... or tx')
+        if not h:
+            sys.exit('no such image')
+        data = link.read(h['base'] + DATA, h['frames'] * h['record'])
         recs = [data[k * h['record']:(k + 1) * h['record']] for k in range(h['frames'])]
         have = [b == 0 for b in h['marks']]
         from PIL import Image

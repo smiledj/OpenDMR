@@ -50,6 +50,7 @@ bool channel_actions_is_action(int item);              // the menu key does it (
 // channel_actions_run(item, true). Those that leave the grid pop it first (it writes what was changed)
 bool channel_actions_run(int item, bool confirmed);
 const char *channel_actions_confirm_text(int item);
+bool channel_actions_overwrites(int item); // this channel (asked with what it has now), not a new one
 // The value after steps changes, nothing changed (the value editor's list of values)
 void channel_actions_preview(int item, int steps, char *value, size_t value_size);
 void channel_actions_mark(void); // the settings kept aside, and put back (the value editor's undo)

@@ -47,6 +47,7 @@
 #include "list_screen.h"
 #include "position.h"
 #include "qr_screen.h"
+#include "sms_screen.h"
 #include "text.h"
 #include "vfo_screen.h"
 #include "widgets.h"
@@ -164,7 +165,7 @@ static void qsy(void)
     vfo_screen_show();
 }
 
-// The menu key's list: the position as a QR code, QSY to the frequency (its value)
+// The menu key's list: a message to the station (#761), the position as a QR code, QSY to the frequency (its value)
 static void action_format(char *buffer, size_t size)
 {
     buffer[0] = '\0';
@@ -190,6 +191,12 @@ static void qr_select(void)
     open_qr();
 }
 
+static void reply_select(void)
+{
+    ui_pop(); // back from writing: the station
+    sms_screen_write_aprs(current);
+}
+
 static void qsy_format(char *buffer, size_t size)
 {
     snprintf(buffer, size, "%lu.%03lu", (unsigned long)(afrs.rx / 100000), (unsigned long)((afrs.rx / 100) % 1000));
@@ -197,13 +204,20 @@ static void qsy_format(char *buffer, size_t size)
 
 static const ui_custom_t qr_action = {.format = action_format, .select = qr_select};
 static const ui_custom_t qsy_action = {.format = qsy_format, .select = qsy};
+static const ui_custom_t reply_action = {.format = action_format, .select = reply_select};
 
 static const ui_item_t menu_items[] = {
+    {TEXT_SMS_REPLY, ICONS_COUNT, UI_ITEM_CUSTOM, &reply_action, NULL},
     {TEXT_POSITION_QR, ICONS_COUNT, UI_ITEM_CUSTOM, &qr_action, NULL},
     {TEXT_QSY, ICONS_COUNT, UI_ITEM_CUSTOM, &qsy_action, NULL},
 };
-static const ui_list_t menu_both = {.title = TEXT_APRS, .items = menu_items, .count = 2};
-static const ui_list_t menu_qsy = {.title = TEXT_APRS, .items = &menu_items[1], .count = 1}; // no position
+static const ui_item_t menu_items_no_position[] = {
+    {TEXT_SMS_REPLY, ICONS_COUNT, UI_ITEM_CUSTOM, &reply_action, NULL},
+    {TEXT_QSY, ICONS_COUNT, UI_ITEM_CUSTOM, &qsy_action, NULL},
+};
+static const ui_list_t menu_all = {.title = TEXT_APRS, .items = menu_items, .count = 3};
+static const ui_list_t menu_position = {.title = TEXT_APRS, .items = menu_items, .count = 2}; // no frequency
+static const ui_list_t menu_qsy = {.title = TEXT_APRS, .items = menu_items_no_position, .count = 2};
 
 static bool handle(const ui_event_t *ev)
 {
@@ -236,10 +250,15 @@ static bool handle(const ui_event_t *ev)
         }
     }
     if ((ev->type == UI_EVENT_KEY_PRESS) && (ev->key == UI_KEY_GREEN) && find(&place, &total)) {
-        if (has_afrs) { // a frequency given: a list, QSY only on purpose
-            ui_push(&list_screen, (void *)(entry.has_location ? &menu_both : &menu_qsy));
-        } else if (entry.has_location) {
-            open_qr();
+        if (entry.timeslot != LAST_HEARD_TS_APRS) { // a caller: its position only
+            if (entry.has_location) {
+                open_qr();
+            }
+        } else if (has_afrs || entry.has_location) {
+            ui_push(&list_screen,
+                    (void *)(!has_afrs ? &menu_position : (entry.has_location ? &menu_all : &menu_qsy)));
+        } else {
+            sms_screen_write_aprs(current);
         }
         return true;
     }
@@ -267,7 +286,11 @@ static void draw(void)
     snprintf(position, sizeof(position), "%d/%d", place + 1, total);
     last_heard_format_caller(&entry, title, sizeof(title));
     bars_draw_title(title, position);
-    bars_draw_keys(has_afrs ? text(TEXT_MENU) : (entry.has_location ? "QR" : NULL), text(TEXT_UI_BACK));
+    if (entry.timeslot != LAST_HEARD_TS_APRS) {
+        bars_draw_keys(entry.has_location ? "QR" : NULL, text(TEXT_UI_BACK));
+    } else {
+        bars_draw_keys(text((has_afrs || entry.has_location) ? TEXT_MENU : TEXT_SMS_REPLY), text(TEXT_UI_BACK));
+    }
 
     if (entry.has_location && position_from_own(entry.latitude_e5, entry.longitude_e5, &metres, &bearing)) {
         char distance[16];
@@ -283,22 +306,22 @@ static void draw(void)
     last_heard_format_elapsed(&entry, ui_frame_ms(), value, sizeof(value));
     row.name = text(TEXT_APRS_HEARD);
     row.value = value;
-    list_view_draw_row_at(y, &row, true);
+    list_view_draw_row_at(y, LIST_VIEW_ROW_HEIGHT, &row, true);
     y += LIST_VIEW_ROW_HEIGHT;
     if (entry.has_location) {
         position_format_coordinates(value, sizeof(value), entry.latitude_e5, entry.longitude_e5, true);
         row.name = text(TEXT_LOCATION);
-        list_view_draw_row_at(y, &row, true);
+        list_view_draw_row_at(y, LIST_VIEW_ROW_HEIGHT, &row, true);
         y += LIST_VIEW_ROW_HEIGHT;
         position_locator(value, entry.latitude_e5, entry.longitude_e5);
         row.name = text(TEXT_UI_GRID);
-        list_view_draw_row_at(y, &row, true);
+        list_view_draw_row_at(y, LIST_VIEW_ROW_HEIGHT, &row, true);
         y += LIST_VIEW_ROW_HEIGHT;
     }
     if (has_afrs) { // "439.440 T107.2 -5M" (#453)
         afrs_format(&afrs, text(TEXT_AFRS_NO_OFFSET), value, sizeof(value));
         row.name = text(TEXT_CAL_FREQUENCY);
-        list_view_draw_row_at(y, &row, true);
+        list_view_draw_row_at(y, LIST_VIEW_ROW_HEIGHT, &row, true);
         y += LIST_VIEW_ROW_HEIGHT;
     }
     if (entry.talker_alias[0]) { // its comment or status
