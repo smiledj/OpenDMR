@@ -803,7 +803,8 @@ many at once.
 **Writing**:
 
 - The top row is **To**: on DMR the ID typed with the digits, **#** switches between a talk group (TG) and a private
-  message, ◀ deletes a digit; it starts with the channel's transmit target. On M17 a callsign; empty sends to all. On
+  message, ◀ deletes a digit; it starts with the channel's transmit target. An ID typed is called as your contacts
+  have it; one that is not there is private with 7 digits, a talk group when shorter, until **#** is pressed. On M17 a callsign; empty sends to all. On
   APRS the callsign with its SSID (BG8XYZ-7): capitals first, "-" on **1**, **\*** to 123 for digits; it is needed.
   To answer an APRS station heard, use **Reply** on its page (the menu key, see Last heard): nothing to type here.
 - Below is the text: the digits type letters (several presses), **\*** switches the letter set **abc** → **ABC** →

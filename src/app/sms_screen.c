@@ -440,13 +440,28 @@ static char to_text[24];
 static int focus; // 0 the To row, 1 the text
 static bool compose_dmr;
 static uint8_t compose_mode; // SMS_MODE_xxx the channel sends in
+static bool call_chosen;     // # set the call: the ID typed doesn't change it any more
 static const ui_pick_list_t presets_pick;
+
+// The call to an ID typed: as the contacts have it; else one of 7 digits is a radio, a shorter one a talk group (#864)
+static bool is_talk_group(uint32_t id)
+{
+    if (codeplug_contact_find(id, CODEPLUG_CALL_GROUP, 0) != 0) {
+        return true;
+    }
+    return (codeplug_contact_find(id, CODEPLUG_CALL_PRIVATE, 0) == 0) && (id < 1000000);
+}
 
 // a message's destination from the To row
 static void to_from_entry(void)
 {
     if (compose_dmr) {
-        compose.id = (uint32_t)strtoul(to_text, NULL, 10);
+        uint32_t id = (uint32_t)strtoul(to_text, NULL, 10);
+
+        if ((id != compose.id) && !call_chosen) {
+            compose.group = is_talk_group(id);
+        }
+        compose.id = id;
     } else {
         snprintf(compose.peer, sizeof(compose.peer), "%s", to_text);
     }
@@ -457,6 +472,7 @@ static void compose_enter(void *arg)
     if (!arg) { // back on top (from the quick texts)
         return;
     }
+    call_chosen = false;
     if (arg != (void *)&compose) { // a new message: to the channel's own (DMR: its TG or private call; M17: all)
         static char draft[sizeof(compose.text)]; // Write message: the text not sent yet back (#370)
 
@@ -557,6 +573,7 @@ static bool compose_handle(const ui_event_t *ev)
             ui_push(&pick_list_screen, (void *)&presets_pick);
         } else if (compose_dmr) {
             compose.group = !compose.group; // a talk group or a radio
+            call_chosen = true;
         }
         return true;
     }
@@ -638,8 +655,8 @@ static void compose_draw(void)
         draw_text(WIDGET_SAFE, y, line, body_font(), FONT_ALIGN_LEFT, THEME_COLOUR_TEXT);
         y += body_font()->line_height;
     }
-    draw_text_fitted(WIDGET_SAFE, bottom + 2, text(TEXT_SMS_HINT_KEYS), &font_roboto14, TEXT_W,
-                     THEME_COLOUR_TEXT_LABEL);
+    text_id_t hint = (compose_dmr && (focus == 0)) ? TEXT_SMS_HINT_TO : TEXT_SMS_HINT_KEYS;
+    draw_text_fitted(WIDGET_SAFE, bottom + 2, text(hint), &font_roboto14, TEXT_W, THEME_COLOUR_TEXT_LABEL);
 }
 
 static const ui_screen_t compose_screen = {
