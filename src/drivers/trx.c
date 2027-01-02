@@ -36,6 +36,7 @@
 #include "hw.h"
 #include "trx_spi.h"
 #include "trx_driver.h"
+#include "trx_fd68xx.h"
 #include "codeplug.h"
 
 #define LOCK_CHECK_FREQUENCY 14500000 // 145 MHz (10 Hz units): in band on every DM-32
@@ -318,6 +319,11 @@ void trx_tx_baseband(bool on)
 void trx_tx_tones(bool on)
 {
     drv->tx_tones(on);
+}
+
+uint32_t trx_tx_tones_from(void)
+{
+    return fd68xx_tx_tones_from();
 }
 
 void trx_ssb_baseband(void)

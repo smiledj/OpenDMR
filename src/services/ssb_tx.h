@@ -121,6 +121,6 @@ extern volatile uint16_t ssb_tx_eq_alpha;
 
 // ticks, halves begun, halves begun before the last was full (late), ticks with the half full (waiting), mic
 // samples missing (the capture behind)
-extern volatile uint32_t ssb_tx_stats[5];
+extern volatile uint32_t ssb_tx_stats[6];
 
 #endif

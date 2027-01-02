@@ -39,6 +39,7 @@
 #include "tones.h"
 #include "util.h"
 #include "trx_fd68xx.h"
+#include "systime.h"
 
 #define REG_VOLUME    0x48
 #define REG_BANDWIDTH 0x43
@@ -555,6 +556,7 @@ void fd68xx_tx_baseband(bool on)
    always (HackRF, 2026-12-31): only Tone1 is turned, a quarter at 1 kHz. A tone moves the carrier by 752 Hz times
    (32 + n % 32) / 32 * 2^(n / 32), n its gain; both have to be on. Off: the registers as they were */
 #define TONES_TOP_US 400
+static uint32_t tones_from; // systime_get_us() at the chip's restart
 static const uint16_t tones_set[][2] = {{0x7E, 0x3006}, {0x29, 0xA000}, {0x2B, 0x0007}, {0x2F, 0x9810}, {0x40, 0x3680},
                                         {0x50, DMR_50_TX}, {0x51, 0x0000}, {0x70, 0x8080}, {0x71, 0x0000}, {0x72, 0x0000}, {REG_BANDWIDTH, BANDWIDTH_TONES}};
 #define TONES_SET ((int)(sizeof(tones_set) / sizeof(tones_set[0])))
@@ -577,15 +579,23 @@ void fd68xx_tx_tones(bool on)
     delay_ms(1);
     trx_spi_write(REG_CONTROL, 0x0000); // the tones stand still already, or they start anywhere
     delay_ms(1);
+    uint32_t psr = irq_save();
     trx_spi_write(REG_CONTROL, 0x0200); // the VCO calibration first
     delay_us(50);
     trx_spi_write(REG_CONTROL, control);
+    tones_from = systime_get_us();
+    irq_restore(psr);
     delay_ms(5);
-    uint32_t psr = irq_save();
+    psr = irq_save();
     trx_spi_write(REG_TONE1_HZ, 10324);
     delay_us(TONES_TOP_US);
     trx_spi_write(REG_TONE1_HZ, 0x0000);
     irq_restore(psr);
+}
+
+uint32_t fd68xx_tx_tones_from(void)
+{
+    return tones_from;
 }
 
 /* FFSK (MDC1200): the FSK modem as BK4819_send_MDC1200() of the UV-K5 firmware (OneOfEleven) */
