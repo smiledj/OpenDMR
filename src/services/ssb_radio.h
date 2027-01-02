@@ -33,9 +33,10 @@
 #include <stdint.h>
 
 /* USB / LSB received through the CPU (a test, ssb_radio.c): the FD6818 with the DMR settings and its SSB
-   demodulator's audio to the baseband, its oscillator 3 kHz beside the carrier (above for USB, below for LSB) so the
-   wanted sideband comes out as 300 - 2700 Hz turned over and the other one above 3 kHz, where the 3 kHz filter and
-   the complex FIR leave it out; the modem's recording (afrx) turned back over, an AGC, the voice playback. */
+   demodulator's audio to the baseband, its oscillator 10 kHz beside the carrier (above for USB, below for LSB) so the
+   wanted sideband comes out at 7.3 - 9.7 kHz turned over and what the detector folds onto it is 17 - 20 kHz away;
+   the complex filters leave out everything nearer. The modem's recording (afrx) turned back over, an AGC, the
+   voice playback. */
 
 extern volatile uint8_t ssb_radio_soft;      // not 0: USB / LSB channels received so (else the FD6818's audio as before)
 // The RF gain (ssb_radio.c): fixed at this step (0 .. 13, the least to the most, about 5 dB apart; at the next

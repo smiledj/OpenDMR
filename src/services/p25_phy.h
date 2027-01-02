@@ -149,6 +149,7 @@ enum {
     AFREC_19K2, // the high bytes, pairs averaged (8 bit, x 128): the digital receivers
     AFREC_8K,   // the samples whole, resampled to 8 kHz (low-pass to 3.3 kHz): audio (SSB, APRS)
     AFREC_38K4, // the samples whole (TETRA)
+    AFREC_8K_IQ, // what is 7.2 - 9.8 kHz in them, as pairs (re, im) at 8 kHz: SSB, the oscillator 10 kHz beside
 };
 bool afrec_start(uint32_t bw, uint8_t rate);
 void afrec_ring(int16_t *ring, uint32_t n);
@@ -162,6 +163,7 @@ uint32_t afrec_edge_due_us(void);
 bool afrec_edge(uint32_t *us, uint64_t *in_end);
 int64_t afrec_in_q4(int64_t out_q4);
 extern volatile uint32_t afrec_rewrites;
+extern volatile uint16_t afrec_peak; // AFREC_8K_IQ: the largest sample as recorded, until the receiver sets it to 0
 // halves, samples lost (the ring full), halves lost (the tick late), the tick's max us, its us in all, samples taken
 extern volatile uint32_t afrec_stats[6];
 

@@ -58,7 +58,7 @@ typedef struct {
     void (*transmit)(void);          // the PTT held: the transmission, until the PTT is released (afrx_ptt())
     bool (*tx_ready)(void);          // the PTT held: transmit() now (or NULL: at once); false: receiving meanwhile
     bool precise_clock;              // the halves' ends timed to some us (afrx_sample_us()): one in 4 watched for
-    uint8_t rate;                    // the samples' rate (AFREC_19K2, AFREC_8K, AFREC_38K4)
+    uint8_t rate;                    // the samples' rate (AFREC_19K2, AFREC_8K, AFREC_38K4, AFREC_8K_IQ)
     int16_t *ring;                   // the 1 ms tick keeps them in this (the receiver's overlay) until read ...
     uint32_t ring_n;                 // ... samples, a power of 2
     void (*data)(void);              // a data transmission asked (afrx_data()): sent, then back (or NULL)

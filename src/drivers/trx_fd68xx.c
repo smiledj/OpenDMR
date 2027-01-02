@@ -68,6 +68,9 @@
 // Transmitting by the tones: bits 8:6 the transmit audio's second low pass. 0 is 3 kHz (-6 dB at 3.6), which bent the
 // phase of a voice wherever its frequency jumps; 7: flat to 4.2 kHz, -6 dB at 5.5 (HackRF, 2026-12-31)
 #define BANDWIDTH_TONES 0x31E8
+// SSB received with the oscillator 10 kHz beside the carrier (ssb_radio.c): every filter at its widest, -3 dB at 7.6 kHz,
+// -6 at 9.9, the signal over the noise the same all the way (HackRF, 2027-01-02)
+#define BANDWIDTH_SSB_WIDE 0x7FE8
 #define BANDWIDTH_SSB 0x3658 // 6.25 kHz mode, RF filter 3 kHz (BK4819_FILTER_BW_NARROWER of the UV-K5 firmware)
 // AM: the channel's bandwidth as FM, but the RF filter fixed (bits 11:9 as 14:12), 3.75 kHz or, in the 25 kHz mode,
 // about 6. The radio's own firmware has 0x0048, 1.7 kHz: a voice's 2.7 kHz came 6 dB down, 3.1 kHz 11, and a station 5
@@ -472,7 +475,7 @@ void fd68xx_tx_tail_end(void)
     trx_spi_write(REG_TAIL, TAIL_NONE);
 }
 
-// SSB received through the baseband (ssb_radio.c, the DMR settings otherwise): no IF, the 3 kHz filter, the SSB
+// SSB received through the baseband (ssb_radio.c, the DMR settings otherwise): no IF, the widest filters, the SSB
 // demodulator's audio to the baseband (0x47 as DMR's 0x0140 but the SSB audio; measured 2026-12-05: a clean tone in
 // the modem's recording). The RF gain then set by the caller (fd68xx_rf_gain())
 void fd68xx_ssb_baseband(void)
@@ -480,7 +483,7 @@ void fd68xx_ssb_baseband(void)
     // after the DMR table (the CPU's SSB takes the digital modes' path): its AFC off again, no carrier to follow
     trx_spi_write(REG_AFC, (uint16_t)(trx_spi_read(REG_AFC) | AFC_OFF));
     trx_spi_write(REG_IF, 0);
-    trx_spi_write(REG_BANDWIDTH, BANDWIDTH_SSB);
+    trx_spi_write(REG_BANDWIDTH, BANDWIDTH_SSB_WIDE);
     trx_spi_write(REG_AF, (uint16_t)((AF_SSB << 8) | 0x40));
 }
 
