@@ -295,9 +295,9 @@ void trx_tx_tone_hz(uint16_t hz)
     drv->tx_tone_hz(hz);
 }
 
-void trx_tx_tail(bool dcs, bool phase_shift)
+void trx_tx_tail(bool dcs, int shift)
 {
-    drv->tx_tail(dcs, phase_shift);
+    drv->tx_tail(dcs, shift);
 }
 
 void trx_tx_tail_end(void)

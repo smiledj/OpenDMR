@@ -301,7 +301,10 @@ static void tail(void)
         (rs.channel.tx_tone == CODEPLUG_CSS_NONE)) {
         return;
     }
-    trx_tx_tail(((rs.channel.tx_tone & TONES_DCS) != 0), (sound_tx_tones.tail == SOUND_TAIL_PHASE));
+    int shift = (sound_tx_tones.tail == SOUND_TAIL_PHASE)       ? 240
+                : (sound_tx_tones.tail == SOUND_TAIL_PHASE_180) ? 180
+                                                                : 0;
+    trx_tx_tail(((rs.channel.tx_tone & TONES_DCS) != 0), shift);
     vTaskDelay(pdMS_TO_TICKS(TAIL_MS));
     trx_tx_tail_end();
 }

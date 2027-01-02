@@ -501,7 +501,8 @@ static void local_volume_change(int direction, uint8_t modifiers)
 
 static void tail_format(char *buffer, size_t size)
 {
-    static const text_id_t tails[SOUND_TAILS] = {TEXT_OFF, TEXT_TAIL_PHASE, TEXT_TAIL_55HZ};
+    static const text_id_t tails[SOUND_TAILS] = {TEXT_OFF, TEXT_TAIL_PHASE, TEXT_TAIL_55HZ,
+                                                 TEXT_TAIL_PHASE_180};
 
     format_text((sound_tx_tones.tail < SOUND_TAILS) ? tails[sound_tx_tones.tail] : TEXT_OFF, buffer, size);
 }

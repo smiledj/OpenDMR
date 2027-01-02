@@ -427,6 +427,7 @@ const char *const text_en[TEXT_COUNT] = {
     [TEXT_TAIL] = "Tail elim",
     [TEXT_TAIL_PHASE] = "Phase 240°",
     [TEXT_TAIL_55HZ] = "55Hz",
+    [TEXT_TAIL_PHASE_180] = "Phase 180°",
     [TEXT_MDC1200] = "MDC1200",
     [TEXT_KEY_SETTINGS] = "Key settings",
     [TEXT_KEY_DEFAULTS] = "Restore defaults",

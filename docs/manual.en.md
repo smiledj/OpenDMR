@@ -1216,7 +1216,7 @@ before the radio transmits) and a **low battery tone**, as Hz/ms notes; empty: t
 <img src="manual/en/fm-tx-tones.png" alt="FM Tx tones">
 
 **FM Tx tones**: Air start / Air end (sent on the air, the other station hears them), Air level; Local start (before the
-radio transmits, so it starts that much later; **Custom**: your talk permit tone from the CPS, silent without one) / Local end, both only on your speaker, Local vol; MDC1200 PTT ID (start / end / both); Tail elim (Off / Phase 240° / 55Hz).
+radio transmits, so it starts that much later; **Custom**: your talk permit tone from the CPS, silent without one) / Local end, both only on your speaker, Local vol; MDC1200 PTT ID (start / end / both); Tail elim (Off / Phase 240° / 55Hz / Phase 180°).
 
 ### Key settings
 
