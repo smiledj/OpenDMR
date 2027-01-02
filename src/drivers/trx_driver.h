@@ -101,7 +101,7 @@ typedef struct {
     void (*tx_tone)(uint16_t hz1, uint16_t hz2, uint8_t gain);
     void (*tx_tone_end)(void);
     void (*tx_tone_hz)(uint16_t hz);
-    void (*tx_tail)(bool dcs, bool phase_shift);
+    void (*tx_tail)(bool dcs, int shift);
     void (*tx_tail_end)(void);
     void (*tx_fsk)(const uint8_t *data, uint32_t length, bool wide);
     void (*tx_baseband)(bool on);

@@ -87,6 +87,7 @@ enum {
     SOUND_TAIL_OFF,
     SOUND_TAIL_PHASE, // CTCSS shifted 240 degrees (DCS: 134.4 Hz)
     SOUND_TAIL_55HZ,  // CTCSS to 55 Hz (DCS: 134.4 Hz)
+    SOUND_TAIL_PHASE_180, // CTCSS shifted 180 degrees (DCS: 134.4 Hz): many repeaters and other makes (#863)
     SOUND_TAILS
 };
 

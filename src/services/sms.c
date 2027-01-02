@@ -312,8 +312,10 @@ void sms_dmr_packet(int ts, const dmr_data_rx_t *p)
         sms_stats[1]++;
         return;
     }
-    // a private message to us, or one to a talk group the receive filters take
-    if (p->group ? !dmr_tg_filter(p->dst, p->src) : (p->dst != trxDMRID)) {
+    // a message to our ID (sent as a group call too: a radio's ID typed as a talk group, a hotspot's rewrite, #864), or
+    // one to a talk group the receive filters take
+    bool group = p->group && (p->dst != trxDMRID);
+    if (group ? !dmr_tg_filter(p->dst, p->src) : (p->dst != trxDMRID)) {
         return;
     }
     rx_t *q = &rx_queue[rx_in % RX_QUEUE];
@@ -321,7 +323,7 @@ void sms_dmr_packet(int ts, const dmr_data_rx_t *p)
         return;
     }
     q->mode = SMS_MODE_DMR;
-    q->group = p->group;
+    q->group = group;
     q->src = p->src;
     q->dst = p->dst;
     q->peer[0] = 0;

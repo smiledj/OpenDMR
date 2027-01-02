@@ -803,7 +803,8 @@ many at once.
 **Writing**:
 
 - The top row is **To**: on DMR the ID typed with the digits, **#** switches between a talk group (TG) and a private
-  message, ◀ deletes a digit; it starts with the channel's transmit target. On M17 a callsign; empty sends to all. On
+  message, ◀ deletes a digit; it starts with the channel's transmit target. An ID typed is called as your contacts
+  have it; one that is not there is private with 7 digits, a talk group when shorter, until **#** is pressed. On M17 a callsign; empty sends to all. On
   APRS the callsign with its SSID (BG8XYZ-7): capitals first, "-" on **1**, **\*** to 123 for digits; it is needed.
   To answer an APRS station heard, use **Reply** on its page (the menu key, see Last heard): nothing to type here.
 - Below is the text: the digits type letters (several presses), **\*** switches the letter set **abc** → **ABC** →
@@ -1216,7 +1217,7 @@ before the radio transmits) and a **low battery tone**, as Hz/ms notes; empty: t
 <img src="manual/en/fm-tx-tones.png" alt="FM Tx tones">
 
 **FM Tx tones**: Air start / Air end (sent on the air, the other station hears them), Air level; Local start (before the
-radio transmits, so it starts that much later; **Custom**: your talk permit tone from the CPS, silent without one) / Local end, both only on your speaker, Local vol; MDC1200 PTT ID (start / end / both); Tail elim (Off / Phase 240° / 55Hz).
+radio transmits, so it starts that much later; **Custom**: your talk permit tone from the CPS, silent without one) / Local end, both only on your speaker, Local vol; MDC1200 PTT ID (start / end / both); Tail elim (Off / Phase 240° / 55Hz / Phase 180°).
 
 ### Key settings
 

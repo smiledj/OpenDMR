@@ -90,7 +90,7 @@ void trx_dmr_af(bool on); // the raw audio out of the digital modes (to the base
 void trx_tx_tone(uint16_t hz1, uint16_t hz2, uint8_t gain);
 void trx_tx_tone_end(void);                   // the mic back
 void trx_tx_tone_hz(uint16_t hz);             // Tone1 to another frequency (the APRS AFSK), its phase goes on
-void trx_tx_tail(bool dcs, bool phase_shift); // the tail: DCS 134.4 Hz; CTCSS shifted 240 degrees, or 55 Hz
+void trx_tx_tail(bool dcs, int shift);        // the tail: DCS 134.4 Hz; CTCSS shifted 180 or 240 degrees, 0: 55 Hz
 void trx_tx_tail_end(void);                   // after the transmission
 void trx_tx_fsk(const uint8_t *data, uint32_t length, bool wide); // FFSK 1200 / 1800 Hz (MDC1200), waits till sent
 void trx_tx_baseband(bool on); // modulated by the baseband (DC coupled, SSB) instead of the mic; off: as before

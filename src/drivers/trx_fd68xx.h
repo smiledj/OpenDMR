@@ -88,7 +88,7 @@ void fd68xx_set_mic_gain(uint8_t gain);
 void fd68xx_tx_tone(uint16_t hz1, uint16_t hz2, uint8_t gain);
 void fd68xx_tx_tone_end(void);
 void fd68xx_tx_tone_hz(uint16_t hz);
-void fd68xx_tx_tail(bool dcs, bool phase_shift);
+void fd68xx_tx_tail(bool dcs, int shift);
 void fd68xx_tx_tail_end(void);
 void fd68xx_tx_fsk(const uint8_t *data, uint32_t length, bool wide);
 void fd68xx_fsk_rx(const uint8_t sync[4], uint8_t length, bool on);

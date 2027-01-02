@@ -448,16 +448,17 @@ void fd68xx_tx_tone_end(void)
 // goes: 0x52 bit 15 the shift or the 134.4 Hz of DCS, 14:13 its kind; or the CTCSS generator to 55 Hz
 #define REG_TAIL        0x52
 #define TAIL_NONE       0x028F // the init value
-#define TAIL_SHIFT_240  0xE28F
+#define TAIL_SHIFT_240  0xE28F // bits 14:13: 1 120, 2 180, 3 240 degrees
+#define TAIL_SHIFT_180  0xC28F
 #define TAIL_DCS_134    0x828F
 #define TAIL_55HZ_TONE  0x046F
 
-void fd68xx_tx_tail(bool dcs, bool phase_shift)
+void fd68xx_tx_tail(bool dcs, int shift)
 {
     if (dcs) {
         trx_spi_write(REG_TAIL, TAIL_DCS_134);
-    } else if (phase_shift) {
-        trx_spi_write(REG_TAIL, TAIL_SHIFT_240);
+    } else if (shift != 0) {
+        trx_spi_write(REG_TAIL, (shift == 180) ? TAIL_SHIFT_180 : TAIL_SHIFT_240);
     } else {
         trx_spi_write(REG_TONE, TAIL_55HZ_TONE);
     }
